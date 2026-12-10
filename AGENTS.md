@@ -25,7 +25,7 @@ npx playwright test tests/e2e/smoke.spec.ts  # 单个 E2E 文件
 ```
 - 后端代码默认端口为 `8080`，而 Vite 代理默认指向 `8000`；`config.yaml` 未入库，本地联调需让两者一致（设 `server_port`/`SERVER_PORT` 或 `VITE_BACKEND_ORIGIN`）。
 - `./dev.sh`（仓库根目录）：先构建 `web/dist`，再同时启动后端（`BACKEND_PORT`，默认 8000）与 Vite（`FRONTEND_PORT`，默认 5173）；Go 代码改动后需重启脚本。
-- `@xgfan/prompt-editor` 依赖本地 tarball `../../prompt-portal/dist-pack/xgfan-prompt-editor-0.0.1.tgz`（相对 `web/`），缺失时 `npm install` 会失败。
+- `@xgfan/prompt-editor` 用仓库内的 `web/vendor/xgfan-prompt-editor-0.0.1.tgz`（prompt-editor 项目 `dist-pack/` 的打包产物）；升级时替换该文件再 `npm install`。
 - 根目录 `playwright.config.ts` 复用 `web/playwright.config.ts`，也可在根目录执行 `npx playwright test`。
 
 ### E2E 启动细节（`web/playwright.config.ts`）
@@ -46,6 +46,10 @@ BACKEND_PORT=39080 FRONTEND_PORT=39173 MOCK_PORT=39081 bash scripts/start-test-s
 go run ./cmd/mock-llm -port 18081
 PROXY_BASE_URL=http://127.0.0.1:18081 PROXY_AUTH_HEADER_VALUE=mock go test ./...
 ```
+
+### 部署
+- `.woodpecker.yaml`：push master → Go/Web 单测 → 构建 `docker.test4x.com/xgfan/banana-lab:<sha8>`（`Dockerfile` 多阶段，前端产物内嵌）→ `plugin-flux-bump` 改 infra 仓库 `k8s/apps/banana-lab/` 的 image 行，Flux 拉取部署。
+- 线上 `https://maliang.test4x.com`，内外网都经 tinyauth 登录。容器的 `config.yaml`（models 注册表）来自 infra 里的 ConfigMap，新增/停用模型改那里；上游走集群内 `cli-proxy-api:8317`，密钥在 SOPS Secret。
 
 ## 架构要点
 - 单个 Go 二进制（`cmd/server`）同时提供 `/api/*` JSON API、`/assets/images` 与 `/assets/uploads` 静态目录，以及内嵌的 Vite 构建产物（SPA fallback）。
