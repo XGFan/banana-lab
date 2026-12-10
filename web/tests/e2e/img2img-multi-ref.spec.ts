@@ -117,10 +117,7 @@ test('img2img multi ref upload, delete, limit, payload, and preview', async ({ p
   await expect(page.getByTestId('reference-image')).toHaveCount(5);
   
   await setPromptViaSdkModal(page, 'transform');
-  await page.locator('#image-size').selectOption('2K');
-  await page.locator('#aspect-ratio').selectOption('16:9');
 
-  
   const generatePromise = page.waitForResponse('**/api/generate');
   await page.getByTestId('generate').click();
   await generatePromise;
@@ -135,13 +132,19 @@ test('img2img multi ref upload, delete, limit, payload, and preview', async ({ p
     uploadedIds[5],
   ];
 
+  // Post-refactor: aspect_ratio / image_size are no longer top-level fields.
+  // For gpt-image-2 (the default model), params contains size/quality/etc from
+  // the model's params_schema. The legacy #aspect-ratio / #image-size selectors
+  // in the UI are not wired into params for gpt-image-2 — only reference_image_ids
+  // and prompt are meaningful to assert here.
   expect(capturedBody).toMatchObject({
     // SDK editor may prepend a group header (e.g. "##Default\n"); match containment.
     prompt: expect.stringContaining('transform'),
-    aspect_ratio: '16:9',
-    // Default model is gpt-image-2; its 2K 16:9 preset is 3584x2048.
-    width: 3584,
-    height: 2048,
+    model: 'gpt-image-2',
+    mode: 'img2img',
+    params: expect.objectContaining({
+      size: expect.any(String),
+    }),
     reference_image_ids: expectedReferenceIds,
   });
 

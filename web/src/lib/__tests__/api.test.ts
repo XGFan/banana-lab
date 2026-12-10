@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, getModels } from '../api'
+import { api, getModels, fetchParamsSchema } from '../api'
 
 describe('prompt snippet api client', () => {
   afterEach(() => {
@@ -95,8 +95,8 @@ describe('getModels', () => {
 
   it('fetches /api/models and returns the models array', async () => {
     const mockModels = [
-      { id: 'gpt-image-2', label: 'GPT Image 2', allowed_sizes: ['1K', '2K'], allowed_aspect_ratios: ['1:1', '3:2'], default_size: '1K' },
-      { id: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image', allowed_sizes: ['1K', '2K', '4K'], allowed_aspect_ratios: ['1:1', '3:2', '21:9'], default_size: '1K' },
+      { id: 'gpt-image-2', label: 'GPT Image 2', adapter: 'openai_images', enabled: true },
+      { id: 'gemini-3-pro-image', label: 'Gemini 3 Pro Image', adapter: 'gemini_chat_completions', enabled: true },
     ]
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -124,5 +124,71 @@ describe('getModels', () => {
     await expect(getModels()).rejects.toMatchObject({
       status: 500,
     })
+  })
+})
+
+describe('apiFetch error with fields', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('attaches fields array from 400 error response to ApiError', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: 'invalid',
+          fields: [{ path: 'params.quality', message: 'must be one of: auto, low, medium, high' }],
+        }),
+        {
+          status: 400,
+          statusText: 'Bad Request',
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+    )
+
+    await expect(api.generate({ mode: 'txt2img', prompt: 'x', model: 'gpt-image-2' })).rejects.toMatchObject({
+      status: 400,
+      code: 'invalid',
+      fields: [{ path: 'params.quality', message: 'must be one of: auto, low, medium, high' }],
+    })
+  })
+})
+
+describe('fetchParamsSchema', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('returns parsed schema on 200', async () => {
+    const schema = { $schema: 'http://json-schema.org/draft-07/schema#', type: 'object', properties: {} }
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(schema), {
+        status: 200,
+        headers: { 'Content-Type': 'application/schema+json' },
+      })
+    )
+
+    const result = await fetchParamsSchema('gpt-image-2')
+
+    expect(result).toEqual(schema)
+    expect(globalThis.fetch).toHaveBeenCalledWith('/api/models/gpt-image-2/params_schema')
+  })
+
+  it('rejects with descriptive message on 404', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('Not Found', { status: 404, statusText: 'Not Found' })
+    )
+
+    await expect(fetchParamsSchema('unknown-model')).rejects.toThrow('Unknown model: unknown-model')
+  })
+
+  it('rejects with descriptive message on 410', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('Gone', { status: 410, statusText: 'Gone' })
+    )
+
+    await expect(fetchParamsSchema('disabled-model')).rejects.toThrow('Model disabled: disabled-model')
   })
 })

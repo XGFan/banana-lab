@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, getModels, type ApiError, type Image, type ModelInfo, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
+import { api, getModels, fetchParamsSchema, type ApiError, type Image, type ModelInfo, type ParamsSchema, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
 import { LibraryModal, type Filters } from '../components/LibraryModal';
-import { buildImg2ImgPayload } from '../lib/generatePayload';
-import { imageSizes, aspectRatios } from '../lib/imagePresets';
-import { ModelSelect } from '../components/ModelSelect';
+import { ModelSelector } from '../components/ModelSelector';
+import { ParamPanel } from '../components/ParamPanel';
+import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { generateButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
@@ -33,10 +33,11 @@ export function Img2ImgPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [aspectRatio, setAspectRatio] = useState('1:1');
-  const [imageSize, setImageSize] = useState('1K');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('');
+  const [paramsSchema, setParamsSchema] = useState<ParamsSchema | null>(null);
+  const [params, setParams] = useState<Record<string, unknown>>({});
+  const [fieldErrors, setFieldErrors] = useState<Array<{ path: string; message: string }>>([]);
   const isDirty = prompt.trim() !== baselinePrompt.trim();
   const [previewImage, setPreviewImage] = useState<Image | null>(null);
   const [showDeleteNodeModal, setShowDeleteNodeModal] = useState(false);
@@ -69,8 +70,6 @@ export function Img2ImgPage() {
     setPrompt('');
     setFragments(EMPTY_COLLECTION);
     setBaselinePrompt('');
-    setAspectRatio('1:1');
-    setImageSize('1K');
     setGeneratedImages([]);
     setResults([]);
     setSourceImages([]);
@@ -78,8 +77,18 @@ export function Img2ImgPage() {
 
   useEffect(() => {
     getModels().then((ms) => {
+      const enabled = ms.filter((m) => m.enabled);
       setModels(ms);
-      if (ms.length > 0) setSelectedModel(ms[0].id);
+      const first = enabled[0] ?? ms[0];
+      if (first) {
+        setSelectedModel(first.id);
+        fetchParamsSchema(first.id).then((schema) => {
+          setParamsSchema(schema);
+          setParams(extractDefaults(schema));
+        }).catch(() => {
+          setParamsSchema(null);
+        });
+      }
     }).catch(() => {
       // silently ignore — UI degrades gracefully with empty model list
     });
@@ -87,14 +96,14 @@ export function Img2ImgPage() {
 
   const handleModelChange = (next: string) => {
     setSelectedModel(next);
-    const picked = models.find((m) => m.id === next);
-    if (!picked) return;
-    if (!picked.allowed_sizes.includes(imageSize)) {
-      setImageSize(picked.default_size);
-    }
-    if (!picked.allowed_aspect_ratios.includes(aspectRatio)) {
-      setAspectRatio(picked.allowed_aspect_ratios[0]);
-    }
+    setFieldErrors([]);
+    fetchParamsSchema(next).then((schema) => {
+      setParamsSchema(schema);
+      setParams(extractDefaults(schema));
+    }).catch(() => {
+      setParamsSchema(null);
+      setParams({});
+    });
   };
 
   const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: any; readOnly?: boolean }) => {
@@ -205,14 +214,10 @@ export function Img2ImgPage() {
 
     if (nid) {
       api.getPromptTree(nid).then(() => api.getNode(nid)).then(async ({ node, images, results }) => {
-        const restoredAspectRatio = node.aspect_ratio ?? '1:1';
-        const restoredImageSize = node.image_size ?? '1K';
         setCurrentNodeId(node.id);
         setPrompt(node.prompt);
         setFragments(node.fragments || []);
         setBaselinePrompt(node.prompt);
-        setAspectRatio(restoredAspectRatio);
-        setImageSize(restoredImageSize);
         setGeneratedImages(images);
         setResults(results || []);
         if (node.reference_image_ids) {
@@ -306,19 +311,16 @@ export function Img2ImgPage() {
 
     try {
       const res = (!isDirty && currentNodeId)
-        ? await api.reroll(currentNodeId, {
-            aspect_ratio: aspectRatio,
-            image_size: imageSize,
-          })
-        : await api.generate(buildImg2ImgPayload({
-            parentNodeId: currentNodeId || undefined,
+        ? await api.reroll(currentNodeId, { model: selectedModel, params })
+        : await api.generate({
+            mode: 'img2img',
+            parent_node_id: currentNodeId || undefined,
             prompt,
-            fragments,
-            referenceImageIds: sourceImages.map(img => img.id),
-            aspectRatio,
-            imageSize,
+            fragments: Array.isArray(fragments) ? undefined : fragments,
             model: selectedModel,
-          }));
+            params,
+            reference_image_ids: sourceImages.map(img => img.id),
+          });
 
       setCurrentNodeId(res.node.id);
       setPrompt(res.node.prompt);
@@ -333,11 +335,31 @@ export function Img2ImgPage() {
       }, { replace: true });
     } catch (err: unknown) {
       console.error('Generation failed', err);
-      const message = err instanceof Error ? err.message : '';
-      if (message.includes('busy')) {
-        setError('系统繁忙');
+      const apiErr = err as ApiError;
+      // Backend committed the prompt before the upstream call failed — adopt
+      // the saved node so the user keeps their prompt and can retry from it.
+      if (apiErr?.node?.id) {
+        const savedNode = apiErr.node;
+        setCurrentNodeId(savedNode.id);
+        setBaselinePrompt(savedNode.prompt);
+        if (savedNode.fragments) setFragments(savedNode.fragments as unknown as PromptCollectionState);
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('node_id', savedNode.id);
+          return next;
+        }, { replace: true });
+      }
+      if (apiErr?.fields && apiErr.fields.length > 0) {
+        setFieldErrors(apiErr.fields);
+        setError(apiErr.fields[0].message);
       } else {
-        setError('生成失败');
+        setFieldErrors([]);
+        const message = err instanceof Error ? err.message : '';
+        if (message.includes('busy')) {
+          setError('系统繁忙');
+        } else {
+          setError('生成失败');
+        }
       }
     } finally {
       setIsGenerating(false);
@@ -788,48 +810,27 @@ export function Img2ImgPage() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-4">
-                <div className="grid grid-cols-2 gap-4">
-                   {models.length > 0 && (
-                     <div className="flex flex-col gap-1 col-span-full">
-                       <label htmlFor="model-select" className="text-xs font-semibold text-slate-500">Model</label>
-                       <ModelSelect
-                         value={selectedModel}
-                         onChange={handleModelChange}
-                         models={models}
-                       />
-                     </div>
-                   )}
+              <div className="flex flex-col gap-3">
+                <ModelSelector
+                  models={models}
+                  value={selectedModel}
+                  onChange={handleModelChange}
+                  disabled={isGenerating}
+                />
+                <ParamPanel
+                  schema={paramsSchema}
+                  value={params}
+                  onChange={setParams}
+                  disabled={isGenerating}
+                />
+                {fieldErrors.length > 0 && (
+                  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+                    {fieldErrors[0].message}
+                  </div>
+                )}
 
-                   <div className="flex flex-col gap-1">
-                        <label htmlFor="image-size" className="text-xs font-semibold text-slate-500">Image Size</label>
-                        <select
-                            id="image-size"
-                            className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 shadow-sm"
-                            value={imageSize}
-                            onChange={(e) => setImageSize(e.target.value)}
-                            disabled={isGenerating}
-                        >
-                            {(models.find(m => m.id === selectedModel)?.allowed_sizes ?? imageSizes).map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                   </div>
-
-                   <div className="flex flex-col gap-1">
-                        <label htmlFor="aspect-ratio" className="text-xs font-semibold text-slate-500">Aspect Ratio</label>
-                        <select
-                            id="aspect-ratio"
-                            className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 shadow-sm"
-                            value={aspectRatio}
-                            onChange={(e) => setAspectRatio(e.target.value)}
-                            disabled={isGenerating}
-                        >
-                            {(models.find(m => m.id === selectedModel)?.allowed_aspect_ratios ?? aspectRatios).map(r => <option key={r} value={r}>{r}</option>)}
-                        </select>
-                   </div>
-                </div>
-                
                 <div className="pt-2">
-                <button 
+                <button
                   type="button"
                   data-testid="generate"
                   onClick={handleGenerate}

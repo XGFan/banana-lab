@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
 
@@ -14,6 +15,7 @@ func setupModelsRouter(t *testing.T) *gin.Engine {
 	handler := &ModelsHandler{Registry: testRegistry()}
 	router := gin.New()
 	router.GET("/api/models", handler.List)
+	router.GET("/api/models/:id/params_schema", handler.ParamsSchema)
 	return router
 }
 
@@ -57,18 +59,53 @@ func TestModelsAPI_responseShape(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	requiredKeys := []string{"id", "label", "allowed_sizes", "allowed_aspect_ratios", "default_size"}
+	requiredKeys := []string{"id", "label", "adapter", "enabled"}
 	for i, m := range payload.Models {
 		for _, key := range requiredKeys {
 			if _, ok := m[key]; !ok {
 				t.Fatalf("entry %d missing %q: %#v", i, key, m)
 			}
 		}
-		if _, ok := m["allowed_sizes"].([]any); !ok {
-			t.Fatalf("entry %d allowed_sizes should be an array: %#v", i, m["allowed_sizes"])
+		// Dropped legacy fields must be absent now.
+		for _, legacyKey := range []string{"allowed_sizes", "allowed_aspect_ratios", "default_size"} {
+			if _, present := m[legacyKey]; present {
+				t.Fatalf("entry %d should no longer carry %q: %#v", i, legacyKey, m)
+			}
 		}
-		if _, ok := m["allowed_aspect_ratios"].([]any); !ok {
-			t.Fatalf("entry %d allowed_aspect_ratios should be an array: %#v", i, m["allowed_aspect_ratios"])
-		}
+	}
+}
+
+func TestParamsSchemaAPI_enabledReturnsSchema(t *testing.T) {
+	router := setupModelsRouter(t)
+	rec := performJSONRequest(t, router, http.MethodGet, "/api/models/gpt-image-2/params_schema", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/schema+json" {
+		t.Fatalf("expected Content-Type application/schema+json, got %s", ct)
+	}
+	body, _ := io.ReadAll(rec.Body)
+	var schema map[string]any
+	if err := json.Unmarshal(body, &schema); err != nil {
+		t.Fatalf("schema body must be valid JSON: %v", err)
+	}
+	if schema["type"] != "object" {
+		t.Fatalf("expected schema.type=object, got %#v", schema["type"])
+	}
+}
+
+func TestParamsSchemaAPI_unknown_model_404(t *testing.T) {
+	router := setupModelsRouter(t)
+	rec := performJSONRequest(t, router, http.MethodGet, "/api/models/unknown-model/params_schema", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got: %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestParamsSchemaAPI_disabled_model_410(t *testing.T) {
+	router := setupModelsRouter(t)
+	rec := performJSONRequest(t, router, http.MethodGet, "/api/models/disabled-model/params_schema", nil)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("expected 410, got: %d body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -13,6 +13,20 @@ import (
 
 const ForceResetDBEnv = "BANANA_FORCE_RESET_DB"
 
+// legacyDroppedNodeColumns are columns that existed on the pre-refactor
+// prompt_nodes schema and have been moved to the Result table (or deleted
+// entirely). Any DB carrying these columns is considered legacy.
+var legacyDroppedNodeColumns = []string{
+	"model_id",
+	"aspect_ratio",
+	"image_size",
+	"negative_prompt",
+	"cfg_scale",
+	"seed",
+	"steps",
+	"reference_image_ids",
+}
+
 func Open(dbPath string) (*gorm.DB, error) {
 	if dbPath == "" {
 		return nil, errors.New("db path required")
@@ -44,31 +58,8 @@ func Open(dbPath string) (*gorm.DB, error) {
 	return db, nil
 }
 
-func ensureModelIDColumn(db *gorm.DB) error {
-	migrator := db.Migrator()
-	if !migrator.HasTable(&PromptNode{}) {
-		return nil
-	}
-	if migrator.HasColumn(&PromptNode{}, "model_id") {
-		return nil
-	}
-	return db.Exec("ALTER TABLE prompt_nodes ADD COLUMN model_id TEXT NOT NULL DEFAULT ''").Error
-}
-
 func Migrate(db *gorm.DB) error {
-	if err := beforeResultsCutoverHook(db); err != nil {
-		return err
-	}
-
-	if err := ensureModelIDColumn(db); err != nil {
-		return err
-	}
-
-	if err := db.AutoMigrate(&PromptNode{}, &PromptSnippet{}, &Asset{}, &Result{}, &Image{}); err != nil {
-		return err
-	}
-
-	return db.Exec("UPDATE prompt_nodes SET model_id = 'gemini-3-pro-image' WHERE model_id = '' OR model_id IS NULL").Error
+	return db.AutoMigrate(&PromptNode{}, &PromptSnippet{}, &Asset{}, &Result{}, &Image{})
 }
 
 func IsTruthyFlag(raw string) bool {
@@ -104,12 +95,6 @@ func isLegacySchema(db *gorm.DB) (bool, string) {
 	hasSessions := migrator.HasTable("sessions")
 	hasNodes := migrator.HasTable("nodes")
 
-	if hasPromptNodes && hasAssets && hasResults {
-		return false, ""
-	}
-	if !hasPromptNodes && !hasAssets && !hasResults && !hasImages && !hasSessions && !hasNodes {
-		return false, ""
-	}
 	if hasSessions || hasNodes {
 		legacyTables := make([]string, 0, 2)
 		if hasSessions {
@@ -119,6 +104,21 @@ func isLegacySchema(db *gorm.DB) (bool, string) {
 			legacyTables = append(legacyTables, "nodes")
 		}
 		return true, fmt.Sprintf("检测到旧表 %s", strings.Join(legacyTables, ", "))
+	}
+
+	if hasPromptNodes {
+		for _, col := range legacyDroppedNodeColumns {
+			if migrator.HasColumn(&PromptNode{}, col) {
+				return true, fmt.Sprintf("prompt_nodes 残留旧列 %s", col)
+			}
+		}
+	}
+
+	if hasPromptNodes && hasAssets && hasResults {
+		return false, ""
+	}
+	if !hasPromptNodes && !hasAssets && !hasResults && !hasImages {
+		return false, ""
 	}
 	if !hasPromptNodes {
 		return true, "缺少新表 prompt_nodes"
@@ -152,9 +152,5 @@ func resetLegacySchema(db *gorm.DB) error {
 			return fmt.Errorf("drop table %s: %w", table, err)
 		}
 	}
-	return nil
-}
-
-var beforeResultsCutoverHook = func(db *gorm.DB) error {
 	return nil
 }

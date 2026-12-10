@@ -12,6 +12,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@rjsf/core": "^6.5.1",
+    "@rjsf/utils": "^6.5.1",
+    "@rjsf/validator-ajv8": "^6.5.1",
     "@xgfan/prompt-editor": "file:../../prompt-portal/dist-pack/xgfan-prompt-editor-0.0.1.tgz",
     "@xyflow/react": "^12.10.0",
     "react": "^19.2.0",

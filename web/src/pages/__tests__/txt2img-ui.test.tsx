@@ -24,6 +24,7 @@ vi.mock('../../lib/api', () => ({
     deletePromptSnippet: vi.fn(),
   },
   getModels: vi.fn().mockResolvedValue([]),
+  fetchParamsSchema: vi.fn().mockResolvedValue({ type: 'object', properties: {} }),
   imageUrl: (img: any) => img?.file_path || '',
 }));
 
@@ -63,17 +64,6 @@ describe('Txt2ImgPage UI', () => {
     vi.clearAllMocks();
     (api.getPromptTree as any).mockResolvedValue({ root_id: 'root-1', nodes: [] });
     (api.listPromptSnippets as any).mockResolvedValue([]);
-  });
-
-  it('renders size and ratio selectors', () => {
-    render(
-      <MemoryRouter>
-        <Txt2ImgPage />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByLabelText(/aspect ratio/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/image size/i)).toBeInTheDocument();
   });
 
   it('always shows Generate button but handles branching based on dirty state', async () => {
@@ -184,10 +174,10 @@ describe('Txt2ImgPage UI', () => {
     fireEvent.click(screen.getByTestId('generate'));
 
     await waitFor(() => {
-      expect(api.reroll).toHaveBeenCalledWith('node-old', {
-        aspect_ratio: '1:1',
-        image_size: '1K',
-      });
+      expect(api.reroll).toHaveBeenCalledWith(
+        'node-old',
+        expect.objectContaining({ model: expect.any(String), params: expect.any(Object) }),
+      );
       expect(screen.getByTestId('location-search')).toHaveTextContent('node_id=node-old');
     });
   });
@@ -222,88 +212,9 @@ describe('Txt2ImgPage UI', () => {
     });
   });
 
-  it('resets image_size when model change makes current size unsupported', async () => {
-    const geminiModel = {
-      id: 'gemini-3-pro-image',
-      label: 'Gemini',
-      allowed_sizes: ['1K', '2K', '4K'],
-      allowed_aspect_ratios: ['1:1', '3:2', '21:9'],
-      default_size: '1K',
-    }
-    const gptModel = {
-      id: 'gpt-image-2',
-      label: 'GPT Image 2',
-      allowed_sizes: ['1K', '2K'],
-      allowed_aspect_ratios: ['1:1', '3:2'],
-      default_size: '1K',
-    }
-    const { getModels: mockGetModels } = await import('../../lib/api')
-    ;(mockGetModels as ReturnType<typeof vi.fn>).mockResolvedValue([geminiModel, gptModel])
-
-    render(
-      <MemoryRouter>
-        <Txt2ImgPage />
-      </MemoryRouter>
-    )
-
-    // Wait for models to load and first model (gemini) to be selected
-    await waitFor(() => {
-      expect(screen.getByLabelText(/image size/i)).toBeInTheDocument()
-    })
-
-    // Select 4K (only allowed in gemini)
-    fireEvent.change(screen.getByLabelText(/image size/i), { target: { value: '4K' } })
-    expect(screen.getByLabelText(/image size/i)).toHaveValue('4K')
-
-    // Switch to gpt-image-2 which only allows 1K/2K
-    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'gpt-image-2' } })
-
-    // image_size should be reset to gpt-image-2's default_size
-    await waitFor(() => {
-      expect(screen.getByLabelText(/image size/i)).toHaveValue('1K')
-    })
-  })
-
-  it('resets aspect_ratio when model change makes current ratio unsupported', async () => {
-    const geminiModel = {
-      id: 'gemini-3-pro-image',
-      label: 'Gemini',
-      allowed_sizes: ['1K', '2K', '4K'],
-      allowed_aspect_ratios: ['1:1', '3:2', '21:9'],
-      default_size: '1K',
-    }
-    const gptModel = {
-      id: 'gpt-image-2',
-      label: 'GPT Image 2',
-      allowed_sizes: ['1K', '2K'],
-      allowed_aspect_ratios: ['1:1', '3:2'],
-      default_size: '1K',
-    }
-    const { getModels: mockGetModels } = await import('../../lib/api')
-    ;(mockGetModels as ReturnType<typeof vi.fn>).mockResolvedValue([geminiModel, gptModel])
-
-    render(
-      <MemoryRouter>
-        <Txt2ImgPage />
-      </MemoryRouter>
-    )
-
-    await waitFor(() => {
-      expect(screen.getByLabelText(/aspect ratio/i)).toBeInTheDocument()
-    })
-
-    // Select 21:9 (only allowed in gemini)
-    fireEvent.change(screen.getByLabelText(/aspect ratio/i), { target: { value: '21:9' } })
-    expect(screen.getByLabelText(/aspect ratio/i)).toHaveValue('21:9')
-
-    // Switch to gpt-image-2 which doesn't allow 21:9
-    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'gpt-image-2' } })
-
-    // aspect_ratio should be reset to first allowed ratio
-    await waitFor(() => {
-      expect(screen.getByLabelText(/aspect ratio/i)).toHaveValue('1:1')
-    })
-  })
+  // Tests for legacy image_size/aspect_ratio reset on model change removed:
+  // ParamPanel now owns these fields via per-model params_schema; the legacy
+  // #image-size / #aspect-ratio selectors no longer exist in the UI.
 
   it('handles fork flow correctly: prefill, open modal, and maintain parent semantics', async () => {
     (api.getNode as any).mockResolvedValue({

@@ -60,6 +60,16 @@ type proxyImageObject struct {
 	ImageURL proxyImageURL `json:"image_url"`
 }
 
+// OpenAI Images API response (/v1/images/generations, /v1/images/edits).
+type openaiImagesResponse struct {
+	Data []openaiImagesDatum `json:"data"`
+}
+
+type openaiImagesDatum struct {
+	URL     string `json:"url,omitempty"`
+	B64JSON string `json:"b64_json,omitempty"`
+}
+
 var (
 	port        = flag.Int("port", 18081, "Mock server port")
 	storageRoot = flag.String("storage", "./storage/images", "Image storage root")
@@ -69,6 +79,8 @@ var (
 func setupMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/chat/completions", handleChatCompletions)
+	mux.HandleFunc("/images/generations", handleImagesGenerations)
+	mux.HandleFunc("/images/edits", handleImagesEdits)
 	mux.HandleFunc("/mock-images/", handleMockImages)
 	return mux
 }
@@ -89,21 +101,8 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mode := r.Header.Get("X-Mock-Mode")
-	switch mode {
-	case "429":
-		http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+	if handled := applyMockMode(w, r); handled {
 		return
-	case "500":
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	case "timeout":
-		delayStr := r.Header.Get("X-Mock-Delay-Ms")
-		delayMs, _ := strconv.Atoi(delayStr)
-		if delayMs == 0 {
-			delayMs = 2000
-		}
-		time.Sleep(time.Duration(delayMs) * time.Millisecond)
 	}
 
 	var req proxyRequest
@@ -112,7 +111,7 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(bodyBytes, &req)
 	}
 
-	if mode == "empty" {
+	if r.Header.Get("X-Mock-Mode") == "empty" {
 		resp := proxyResponse{
 			Choices: []proxyChoice{{
 				Message: proxyMessageResponse{
@@ -126,19 +125,9 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	imageFile := selectImageDeterministic(req)
+	imageURL := buildImageURL(r, imageFile)
 
-	baseURL := os.Getenv("MOCK_BASE_URL")
-	if baseURL == "" {
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		baseURL = fmt.Sprintf("%s://%s", scheme, r.Host)
-	}
-
-	imageURL := fmt.Sprintf("%s/mock-images/%s", strings.TrimRight(baseURL, "/"), imageFile)
-
-	// Dispatch on model: gemini-3-pro-image uses Content with data-URL; gpt-image-* and others use Images[] array
+	// Dispatch on model: gemini-* uses Content with data-URL; gpt-image-* and others use Images[] array
 	var resp proxyResponse
 	if strings.HasPrefix(req.Model, "gemini-") || req.Model == "gemini-3-pro-image" {
 		// Gemini: embed data URL in Content
@@ -169,12 +158,106 @@ func handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-func selectImageDeterministic(req proxyRequest) string {
-	files := listImages(*storageRoot)
-	if len(files) == 0 {
-		return "fallback.png"
+func handleImagesGenerations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
 	}
 
+	if handled := applyMockMode(w, r); handled {
+		return
+	}
+
+	var req struct {
+		Model  string `json:"model"`
+		Prompt string `json:"prompt"`
+		Size   string `json:"size"`
+	}
+	bodyBytes, _ := io.ReadAll(r.Body)
+	if len(bodyBytes) > 0 {
+		json.Unmarshal(bodyBytes, &req)
+	}
+
+	if r.Header.Get("X-Mock-Mode") == "empty" {
+		writeImagesResponse(w, openaiImagesResponse{Data: []openaiImagesDatum{}})
+		return
+	}
+
+	imageFile := selectImageByKey(req.Prompt, req.Size, false)
+	imageURL := buildImageURL(r, imageFile)
+	writeImagesResponse(w, openaiImagesResponse{
+		Data: []openaiImagesDatum{{URL: imageURL}},
+	})
+}
+
+func handleImagesEdits(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if handled := applyMockMode(w, r); handled {
+		return
+	}
+
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		http.Error(w, "invalid multipart body", http.StatusBadRequest)
+		return
+	}
+
+	prompt := r.FormValue("prompt")
+	size := r.FormValue("size")
+
+	if r.Header.Get("X-Mock-Mode") == "empty" {
+		writeImagesResponse(w, openaiImagesResponse{Data: []openaiImagesDatum{}})
+		return
+	}
+
+	imageFile := selectImageByKey(prompt, size, true)
+	imageURL := buildImageURL(r, imageFile)
+	writeImagesResponse(w, openaiImagesResponse{
+		Data: []openaiImagesDatum{{URL: imageURL}},
+	})
+}
+
+// applyMockMode applies the X-Mock-Mode header's status-code side effects
+// (429/500/timeout) and returns true when the caller should stop handling.
+func applyMockMode(w http.ResponseWriter, r *http.Request) bool {
+	switch r.Header.Get("X-Mock-Mode") {
+	case "429":
+		http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+		return true
+	case "500":
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return true
+	case "timeout":
+		delayMs, _ := strconv.Atoi(r.Header.Get("X-Mock-Delay-Ms"))
+		if delayMs == 0 {
+			delayMs = 2000
+		}
+		time.Sleep(time.Duration(delayMs) * time.Millisecond)
+	}
+	return false
+}
+
+func writeImagesResponse(w http.ResponseWriter, resp openaiImagesResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
+}
+
+func buildImageURL(r *http.Request, imageFile string) string {
+	baseURL := os.Getenv("MOCK_BASE_URL")
+	if baseURL == "" {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		baseURL = fmt.Sprintf("%s://%s", scheme, r.Host)
+	}
+	return fmt.Sprintf("%s/mock-images/%s", strings.TrimRight(baseURL, "/"), imageFile)
+}
+
+func selectImageDeterministic(req proxyRequest) string {
 	var prompt string
 	var hasSourceImage bool
 	for _, m := range req.Messages {
@@ -194,13 +277,19 @@ func selectImageDeterministic(req proxyRequest) string {
 	if req.ImageConfig != nil {
 		aspectRatio = req.ImageConfig.AspectRatio
 	}
+	return selectImageByKey(prompt, aspectRatio, hasSourceImage)
+}
 
-	key := fmt.Sprintf("%s|%s|%s|%v", *seed, prompt, aspectRatio, hasSourceImage)
+func selectImageByKey(prompt, variant string, hasSourceImage bool) string {
+	files := listImages(*storageRoot)
+	if len(files) == 0 {
+		return "fallback.png"
+	}
+
+	key := fmt.Sprintf("%s|%s|%s|%v", *seed, prompt, variant, hasSourceImage)
 	h := sha256.Sum256([]byte(key))
-
 	val := binary.BigEndian.Uint64(h[:8])
 	idx := val % uint64(len(files))
-
 	return files[idx]
 }
 

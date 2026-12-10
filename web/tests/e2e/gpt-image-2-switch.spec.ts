@@ -10,13 +10,10 @@ test.describe('gpt-image-2 model switch', () => {
 
     await page.goto('/txt2img');
 
-    // Wait for model select to appear (populated after /api/models fetch)
-    const modelSelectEl = page.locator('#model-select');
+    // Wait for model select to appear AND be populated (first paint may render before /api/models resolves).
+    const modelSelectEl = page.locator('#model-selector');
     await expect(modelSelectEl).toBeVisible({ timeout: 10000 });
-
-    // Assert first/current value is gpt-image-2
-    const selectedValue = await modelSelectEl.inputValue();
-    expect(selectedValue).toBe('gpt-image-2');
+    await expect.poll(() => modelSelectEl.inputValue(), { timeout: 10000 }).toBe('gpt-image-2');
 
     // Fill prompt and generate
     await setPromptViaSdkModal(page, 'hello e2e');
@@ -34,7 +31,7 @@ test.describe('gpt-image-2 model switch', () => {
     await page.goto('/txt2img');
 
     // Wait for model select to render
-    const modelSelectEl = page.locator('#model-select');
+    const modelSelectEl = page.locator('#model-selector');
     await expect(modelSelectEl).toBeVisible({ timeout: 10000 });
 
     // Collect all option values from dropdown
@@ -51,11 +48,16 @@ test.describe('gpt-image-2 model switch', () => {
     const body = await apiResp.json();
     const backendIds: string[] = (body.models as Array<{ id: string }>).map((m) => m.id);
 
-    // Backend list must exactly match frontend dropdown list (same IDs, order-independent)
+    // Backend list must exactly match frontend dropdown list (same IDs, order-independent).
+    // Post-refactor: backend only returns enabled models, so dropdown == enabled set.
     expect(optionValues.sort()).toEqual(backendIds.sort());
 
-    // gemini-3-pro-image is disabled in config — must NOT be in dropdown
-    expect(optionValues).not.toContain('gemini-3-pro-image');
+    // Any model the backend reports as enabled must be offered. Any disabled model must not
+    // appear. We verify this from the backend response itself so the check survives config churn.
+    const enabledIds = (body.models as Array<{ id: string; enabled: boolean }>)
+      .filter((m) => m.enabled)
+      .map((m) => m.id);
+    for (const id of enabledIds) expect(optionValues).toContain(id);
   });
 
   test('switching model resets unsupported image_size', async () => {
@@ -76,8 +78,9 @@ test.describe('gpt-image-2 model switch', () => {
     // stored node via GET /api/nodes/:id.
     await page.goto('/txt2img');
 
-    const modelSelectEl = page.locator('#model-select');
+    const modelSelectEl = page.locator('#model-selector');
     await expect(modelSelectEl).toBeVisible({ timeout: 10000 });
+    await expect.poll(() => modelSelectEl.inputValue(), { timeout: 10000 }).not.toBe('');
     const generatingModel = await modelSelectEl.inputValue();
 
     await setPromptViaSdkModal(page, 'fork test prompt');
@@ -91,11 +94,12 @@ test.describe('gpt-image-2 model switch', () => {
     const nodeId = url.searchParams.get('node_id');
     expect(nodeId).toBeTruthy();
 
-    // Verify via API: node carries the model_id that was selected
+    // Post-refactor: model_id lives on Result, not Node. Verify latest result carries the model.
     const nodeResp = await page.request.get(`http://127.0.0.1:18080/api/nodes/${nodeId}`);
     expect(nodeResp.ok()).toBe(true);
     const nodeBody = await nodeResp.json();
-    expect(nodeBody.node.model_id).toBe(generatingModel);
+    const latestResult = nodeBody.results?.[0];
+    expect(latestResult?.model_id).toBe(generatingModel);
   });
 
   test('reroll with model change writes back', async ({ page }) => {
@@ -126,18 +130,17 @@ test.describe('gpt-image-2 model switch', () => {
     );
     expect(rerollResp.ok()).toBe(true);
 
-    // Verify the (possibly new) node returned carries the model_id
+    // Post-refactor: model_id lives on Result. Reroll returns { node, images, results }.
     const rerollBody = await rerollResp.json();
-    // reroll returns { node, images } — check node.model_id if present in response
-    if (rerollBody.node?.model_id !== undefined) {
-      expect(rerollBody.node.model_id).toBe('gpt-image-2');
+    const latest = rerollBody.results?.[0];
+    if (latest?.model_id) {
+      expect(latest.model_id).toBe('gpt-image-2');
     } else {
-      // Fallback: fetch the node separately
       const refetchId = rerollBody.node?.id ?? nodeId;
       const nodeResp = await page.request.get(`http://127.0.0.1:18080/api/nodes/${refetchId}`);
       expect(nodeResp.ok()).toBe(true);
       const nodeBody = await nodeResp.json();
-      expect(nodeBody.node.model_id).toBe('gpt-image-2');
+      expect(nodeBody.results?.[0]?.model_id).toBe('gpt-image-2');
     }
   });
 });

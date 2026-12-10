@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"banana-lab/internal/model"
@@ -35,21 +37,15 @@ type GenerateService struct {
 	Limiter *ConcurrencyLimiter
 }
 
+// GenerateRequest is the service-level input shape for POST /api/generate.
 type GenerateRequest struct {
 	Mode              string
 	ParentNodeID      *string
 	Prompt            string
 	Model             string
+	Params            map[string]any
 	Fragments         model.PromptCollectionState
-	NegativePrompt    *string
-	CfgScale          *float64
-	AspectRatio       *string
-	ImageSize         *string
-	Seed              *int64
-	Steps             *int
 	ReferenceImageIDs []string
-	Width             int
-	Height            int
 }
 
 type GenerateResponse struct {
@@ -126,21 +122,13 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 		return GenerateResponse{}, err
 	}
 	targetNode := model.Node{
-		ID:                newIDValue,
-		ParentID:          parentID,
-		Mode:              mode,
-		Prompt:            prompt,
-		ModelID:           reqModel,
-		Fragments:         req.Fragments.Clone(),
-		Title:             prompt,
-		LastUsedAt:        now,
-		NegativePrompt:    req.NegativePrompt,
-		CfgScale:          req.CfgScale,
-		AspectRatio:       req.AspectRatio,
-		ImageSize:         req.ImageSize,
-		Seed:              req.Seed,
-		Steps:             req.Steps,
-		ReferenceImageIDs: model.StringSlice(req.ReferenceImageIDs),
+		ID:         newIDValue,
+		ParentID:   parentID,
+		Mode:       mode,
+		Prompt:     prompt,
+		Fragments:  req.Fragments.Clone(),
+		Title:      prompt,
+		LastUsedAt: now,
 	}
 
 	referenceImageIDs := append([]string(nil), req.ReferenceImageIDs...)
@@ -155,7 +143,6 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 		}
 		referenceImageIDs = copiedIDs
 		copiedReferenceAssets = copiedAssets
-		targetNode.ReferenceImageIDs = model.StringSlice(copiedIDs)
 		if sourceDataURL != "" {
 			sourceImageDataURL = &sourceDataURL
 		}
@@ -171,29 +158,38 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 		sourceDomain = srcDomain
 	}
 
-	if strings.TrimSpace(targetNode.ModelID) == "" {
-		return GenerateResponse{}, errors.New("model id is empty")
-	}
-
-	proxyImages, err := s.Proxy.Generate(ctx, targetNode.ModelID, targetNode.Prompt, targetNode.AspectRatio, targetNode.ImageSize, sourceImageDataURL)
-	if err != nil {
-		return GenerateResponse{}, err
-	}
-
-	relDir := filepath.Join("images", mode, targetNode.ID)
-
+	// Phase 1: persist the prompt node (and any copied reference assets) BEFORE
+	// calling upstream, so a failed/slow generation doesn't lose the prompt.
+	// The user can navigate back to the saved node and retry.
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
-		targetNode.ReferenceImageIDs = model.StringSlice(referenceImageIDs)
 		if err := tx.Create(&targetNode).Error; err != nil {
 			return err
 		}
-
 		for _, copiedAsset := range copiedReferenceAssets {
 			if err := tx.Create(&copiedAsset).Error; err != nil {
 				return err
 			}
 		}
+		return nil
+	}); err != nil {
+		return GenerateResponse{}, err
+	}
 
+	proxyImages, err := s.Proxy.Generate(ctx, reqModel, prompt, req.Params, sourceImageDataURL)
+	if err != nil {
+		// Node is already committed; surface the error alongside the node so
+		// the caller can route the user back to their saved prompt.
+		return GenerateResponse{Node: targetNode}, err
+	}
+
+	paramsJSON, err := marshalParamsJSON(req.Params)
+	if err != nil {
+		return GenerateResponse{Node: targetNode}, fmt.Errorf("marshal params: %w", err)
+	}
+
+	relDir := filepath.Join("images", mode, targetNode.ID)
+
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
 		for _, proxyImage := range proxyImages {
 			mime, data, err := fetchProxyImage(ctx, proxyImage.URL, s.Proxy.HTTP)
 			if err != nil {
@@ -230,12 +226,15 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 			}
 
 			result := model.Result{
-				ID:            filenameID,
-				NodeID:        nodeID,
-				AssetID:       asset.ID,
-				Status:        model.ResultStatusActive,
-				SourceAssetID: sourceAssetID,
-				SourceDomain:  sourceDomain,
+				ID:                filenameID,
+				NodeID:            nodeID,
+				AssetID:           asset.ID,
+				ModelID:           reqModel,
+				Params:            paramsJSON,
+				ReferenceImageIDs: model.StringSlice(referenceImageIDs),
+				Status:            model.ResultStatusActive,
+				SourceAssetID:     sourceAssetID,
+				SourceDomain:     sourceDomain,
 			}
 			if err := tx.Create(&result).Error; err != nil {
 				return err
@@ -254,17 +253,17 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 		}
 		return nil
 	}); err != nil {
-		return GenerateResponse{}, err
+		return GenerateResponse{Node: targetNode}, err
 	}
 
 	var allResults []model.Result
 	if err := s.DB.Where("node_id = ?", targetNode.ID).Order("created_at desc").Find(&allResults).Error; err != nil {
-		return GenerateResponse{}, err
+		return GenerateResponse{Node: targetNode}, err
 	}
 
 	var allImages []model.Image
 	if err := s.DB.Where("node_id = ?", targetNode.ID).Order("created_at desc").Find(&allImages).Error; err != nil {
-		return GenerateResponse{}, err
+		return GenerateResponse{Node: targetNode}, err
 	}
 
 	return GenerateResponse{
@@ -274,7 +273,14 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 	}, nil
 }
 
-func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspectRatio *string, imageSize *string, modelOverride *string) (GenerateResponse, error) {
+// RerollRequest carries the per-call overrides for POST /api/prompts/:id/reroll.
+// Fields are pointer-typed so the service can distinguish "omit" from "empty".
+type RerollRequest struct {
+	Model  *string
+	Params map[string]any
+}
+
+func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req RerollRequest) (GenerateResponse, error) {
 	if s == nil {
 		return GenerateResponse{}, errors.New("generate service is nil")
 	}
@@ -312,35 +318,58 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspec
 		return GenerateResponse{}, ErrInvalidGenerateMode
 	}
 
-	if aspectRatio != nil {
-		trimmedAspectRatio := strings.TrimSpace(*aspectRatio)
-		if trimmedAspectRatio == "" {
-			targetNode.AspectRatio = nil
-		} else {
-			targetNode.AspectRatio = &trimmedAspectRatio
+	// Resolve model + params: prefer explicit overrides, else fall back to the
+	// latest Result on this node.
+	latest, latestOK, err := s.latestResultForNode(targetNode.ID)
+	if err != nil {
+		return GenerateResponse{}, err
+	}
+
+	effectiveModel := ""
+	if req.Model != nil {
+		effectiveModel = strings.TrimSpace(*req.Model)
+	}
+	if effectiveModel == "" && latestOK {
+		effectiveModel = latest.ModelID
+	}
+	if effectiveModel == "" {
+		return GenerateResponse{}, errors.New("model id is empty")
+	}
+
+	effectiveParams := map[string]any{}
+	if latestOK && req.Model == nil {
+		decoded, derr := unmarshalParamsJSON(latest.Params)
+		if derr != nil {
+			return GenerateResponse{}, fmt.Errorf("decode latest params: %w", derr)
+		}
+		for k, v := range decoded {
+			effectiveParams[k] = v
+		}
+	} else if latestOK && req.Model != nil && latest.ModelID == effectiveModel {
+		// Same model: retain baseline params.
+		decoded, derr := unmarshalParamsJSON(latest.Params)
+		if derr != nil {
+			return GenerateResponse{}, fmt.Errorf("decode latest params: %w", derr)
+		}
+		for k, v := range decoded {
+			effectiveParams[k] = v
 		}
 	}
-	if imageSize != nil {
-		trimmedImageSize := strings.TrimSpace(*imageSize)
-		if trimmedImageSize == "" {
-			targetNode.ImageSize = nil
-		} else {
-			targetNode.ImageSize = &trimmedImageSize
-		}
+	for k, v := range req.Params {
+		effectiveParams[k] = v
 	}
-	modelOverridden := false
-	if modelOverride != nil {
-		trimmedModel := strings.TrimSpace(*modelOverride)
-		if trimmedModel != "" {
-			targetNode.ModelID = trimmedModel
-			modelOverridden = true
-		}
+
+	// Forward reference IDs from the last result for the chosen model so
+	// img2img reroll keeps targeting the same source.
+	var referenceImageIDs []string
+	if latestOK && latest.ModelID == effectiveModel {
+		referenceImageIDs = append([]string(nil), []string(latest.ReferenceImageIDs)...)
 	}
 
 	var sourceImageDataURL *string
 	var sourceAssetID *string
 	var sourceDomain *string
-	if referenceID := firstNonEmpty([]string(targetNode.ReferenceImageIDs)); referenceID != "" {
+	if referenceID := firstNonEmpty(referenceImageIDs); referenceID != "" {
 		dataURL, srcAssetID, srcDomain, err := buildSourceAssetDataURL(s.DB, s.Storage, referenceID)
 		if err != nil {
 			return GenerateResponse{}, err
@@ -350,13 +379,14 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspec
 		sourceDomain = srcDomain
 	}
 
-	if strings.TrimSpace(targetNode.ModelID) == "" {
-		return GenerateResponse{}, errors.New("model id is empty")
-	}
-
-	proxyImages, err := s.Proxy.Generate(ctx, targetNode.ModelID, targetNode.Prompt, targetNode.AspectRatio, targetNode.ImageSize, sourceImageDataURL)
+	proxyImages, err := s.Proxy.Generate(ctx, effectiveModel, targetNode.Prompt, effectiveParams, sourceImageDataURL)
 	if err != nil {
 		return GenerateResponse{}, err
+	}
+
+	paramsJSON, err := marshalParamsJSON(effectiveParams)
+	if err != nil {
+		return GenerateResponse{}, fmt.Errorf("marshal params: %w", err)
 	}
 
 	relDir := filepath.Join("images", mode, targetNode.ID)
@@ -364,15 +394,6 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspec
 
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
 		nodeUpdates := map[string]any{"last_used_at": now}
-		if aspectRatio != nil {
-			nodeUpdates["aspect_ratio"] = targetNode.AspectRatio
-		}
-		if imageSize != nil {
-			nodeUpdates["image_size"] = targetNode.ImageSize
-		}
-		if modelOverridden {
-			nodeUpdates["model_id"] = targetNode.ModelID
-		}
 		nodeUpdate := tx.Model(&model.Node{}).Where("id = ? AND deleted_at IS NULL", targetNode.ID).Updates(nodeUpdates)
 		if nodeUpdate.Error != nil {
 			return nodeUpdate.Error
@@ -417,12 +438,15 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspec
 			}
 
 			result := model.Result{
-				ID:            filenameID,
-				NodeID:        nodeIDForResult,
-				AssetID:       asset.ID,
-				Status:        model.ResultStatusActive,
-				SourceAssetID: sourceAssetID,
-				SourceDomain:  sourceDomain,
+				ID:                filenameID,
+				NodeID:            nodeIDForResult,
+				AssetID:           asset.ID,
+				ModelID:           effectiveModel,
+				Params:            paramsJSON,
+				ReferenceImageIDs: model.StringSlice(referenceImageIDs),
+				Status:            model.ResultStatusActive,
+				SourceAssetID:     sourceAssetID,
+				SourceDomain:      sourceDomain,
 			}
 			if err := tx.Create(&result).Error; err != nil {
 				return err
@@ -456,6 +480,44 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, aspec
 	}
 
 	return GenerateResponse{Node: targetNode, Images: allImages, Results: allResults}, nil
+}
+
+// latestResultForNode returns the most recent active Result on the given node.
+// The bool is false when no active result exists.
+func (s *GenerateService) latestResultForNode(nodeID string) (model.Result, bool, error) {
+	var latest model.Result
+	err := s.DB.Where("node_id = ? AND status = ?", nodeID, model.ResultStatusActive).
+		Order("created_at desc").
+		First(&latest).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Result{}, false, nil
+		}
+		return model.Result{}, false, err
+	}
+	return latest, true, nil
+}
+
+func marshalParamsJSON(params map[string]any) (datatypes.JSON, error) {
+	if params == nil {
+		params = map[string]any{}
+	}
+	data, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(data), nil
+}
+
+func unmarshalParamsJSON(raw datatypes.JSON) (map[string]any, error) {
+	if len(raw) == 0 {
+		return map[string]any{}, nil
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func buildSourceAssetDataURL(db *gorm.DB, store storage.Storage, sourceID string) (string, *string, *string, error) {

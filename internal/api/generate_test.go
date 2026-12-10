@@ -19,54 +19,89 @@ import (
 	"banana-lab/internal/config"
 	"banana-lab/internal/model"
 	"banana-lab/internal/service"
+	"banana-lab/internal/service/adapter"
 	"banana-lab/internal/storage"
 )
 
+const gptImage2Schema = `{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "size": {"type": "string", "enum": ["auto", "1024x1024", "1536x1024", "1024x1536"]},
+    "quality": {"type": "string", "enum": ["auto", "low", "medium", "high"]},
+    "background": {"type": "string", "enum": ["auto", "opaque"]},
+    "output_format": {"type": "string", "enum": ["png", "jpeg", "webp"]},
+    "n": {"type": "integer", "minimum": 1, "maximum": 4}
+  }
+}`
+
+const geminiProSchema = `{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "aspect_ratio": {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"]},
+    "image_size": {"type": "string", "enum": ["1K", "2K", "4K"]},
+    "thinking_level": {"type": "string", "enum": ["Low", "Medium", "High"]},
+    "include_thoughts": {"type": "boolean"},
+    "response_modalities": {"type": "string", "enum": ["IMAGE", "TEXT_AND_IMAGE"]}
+  }
+}`
+
+const disabledModelSchema = `{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "size": {"type": "string", "enum": ["1024x1024"]}
+  }
+}`
+
 // testRegistry builds the registry used by every GenerateHandler test.
-// Keep in sync with the registry documented in Group 4 of the ralplan.
-func testRegistry() config.Registry {
+// Schemas resolve from code via id (gpt-image-2 / gemini-3-pro-image are
+// supported types). The disabled model carries an explicit model_type so it
+// resolves to a known schema even though it's disabled.
+func testRegistry() *config.Registry {
 	return config.NewRegistry([]config.Model{
 		{
-			ID:                  "gemini-3-pro-image",
-			Label:               "Gemini",
-			Enabled:             true,
-			AllowedSizes:        []string{"1K", "2K", "4K"},
-			AllowedAspectRatios: []string{"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"},
-			DefaultSize:         "1K",
+			ID:      "gemini-3-pro-image",
+			Label:   "Gemini",
+			Enabled: true,
+			Adapter: "gemini_chat_completions",
 		},
 		{
-			ID:                  "gpt-image-2",
-			Label:               "GPT Image 2",
-			Enabled:             true,
-			AllowedSizes:        []string{"1K", "2K"},
-			AllowedAspectRatios: []string{"1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"},
-			DefaultSize:         "1K",
+			ID:      "gpt-image-2",
+			Label:   "GPT Image 2",
+			Enabled: true,
+			Adapter: "openai_images",
 		},
 		{
-			ID:                  "disabled-model",
-			Label:               "Disabled",
-			Enabled:             false,
-			AllowedSizes:        []string{"1K"},
-			AllowedAspectRatios: []string{"1:1"},
-			DefaultSize:         "1K",
+			ID:        "disabled-model",
+			Label:     "Disabled",
+			Enabled:   false,
+			Adapter:   "openai_images",
+			ModelType: config.ModelTypeGPTImage2,
 		},
 	})
 }
 
-// proxyRequestRecorder captures request bodies sent to the upstream proxy
-// so tests can assert the model field reaches the wire.
+// proxyRequestRecorder captures request bodies + paths hit on the upstream
+// mock so tests can assert dispatch.
 type proxyRequestRecorder struct {
-	mu    sync.Mutex
+	mu     sync.Mutex
+	paths  []string
 	bodies [][]byte
 }
 
-func (r *proxyRequestRecorder) record(body []byte) {
+func (r *proxyRequestRecorder) record(path string, body []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.paths = append(r.paths, path)
 	r.bodies = append(r.bodies, append([]byte(nil), body...))
 }
 
-func (r *proxyRequestRecorder) last() map[string]any {
+func (r *proxyRequestRecorder) lastJSONBody() map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.bodies) == 0 {
@@ -75,6 +110,15 @@ func (r *proxyRequestRecorder) last() map[string]any {
 	var out map[string]any
 	_ = json.Unmarshal(r.bodies[len(r.bodies)-1], &out)
 	return out
+}
+
+func (r *proxyRequestRecorder) lastPath() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.paths) == 0 {
+		return ""
+	}
+	return r.paths[len(r.paths)-1]
 }
 
 func setupGenerateRouter(t *testing.T) (*gin.Engine, *gorm.DB, string) {
@@ -98,35 +142,52 @@ func setupGenerateRouterWithRecorder(t *testing.T) (*gin.Engine, *gorm.DB, strin
 
 	recorder := &proxyRequestRecorder{}
 
+	const onePixelPNGB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII="
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		recorder.record(body)
+		recorder.record(r.URL.Path, body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{
-				{
-					"message": map[string]any{
-						"images": []map[string]any{
-							{
-								"image_url": map[string]any{
-									"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII=",
+
+		switch r.URL.Path {
+		case "/images/generations", "/images/edits":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"b64_json": onePixelPNGB64},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"images": []map[string]any{
+								{
+									"image_url": map[string]any{
+										"url": "data:image/png;base64," + onePixelPNGB64,
+									},
 								},
 							},
 						},
 					},
 				},
-			},
-		})
+			})
+		}
 	}))
 	t.Cleanup(server.Close)
 
 	storageRoot := t.TempDir()
+	adapterEntries := []adapter.Entry{
+		{ModelID: "gemini-3-pro-image", Adapter: "gemini_chat_completions"},
+		{ModelID: "gpt-image-2", Adapter: "openai_images"},
+		{ModelID: "disabled-model", Adapter: "openai_images"},
+	}
+	proxy := service.NewProxyClient(server.URL, "", "", nil, adapterEntries)
 	handler := &GenerateHandler{
 		Service: &service.GenerateService{
 			DB:      db,
 			Storage: storage.Storage{Root: storageRoot},
-			Proxy:   &service.ProxyClient{BaseURL: server.URL},
+			Proxy:   proxy,
 			Limiter: service.NewConcurrencyLimiter(1),
 		},
 		Registry: testRegistry(),
@@ -146,13 +207,12 @@ func TestGenerateReferenceImages(t *testing.T) {
 			"mode":                model.PromptModeTxt2Img,
 			"prompt":              "hello",
 			"model":               "gemini-3-pro-image",
-			"width":               512,
-			"height":              512,
+			"params":              map[string]any{},
 			"reference_image_ids": []string{},
 		})
 
 		if recorder.Code != http.StatusOK {
-			t.Fatalf("unexpected status: %d", recorder.Code)
+			t.Fatalf("unexpected status: %d body=%s", recorder.Code, recorder.Body.String())
 		}
 
 		var payload map[string]any
@@ -175,8 +235,6 @@ func TestGenerateReferenceImages(t *testing.T) {
 			"mode":            model.PromptModeTxt2Img,
 			"prompt":          "hello",
 			"model":           "gemini-3-pro-image",
-			"width":           512,
-			"height":          512,
 			"source_image_id": "legacy-1",
 		})
 
@@ -190,44 +248,11 @@ func TestGenerateReferenceImages(t *testing.T) {
 			"mode":                model.PromptModeTxt2Img,
 			"prompt":              "hello",
 			"model":               "gemini-3-pro-image",
-			"width":               512,
-			"height":              512,
 			"reference_image_ids": []string{"1", "2", "3", "4", "5", "6"},
 		})
 
 		if recorder.Code != http.StatusBadRequest {
 			t.Fatalf("unexpected status: %d", recorder.Code)
-		}
-	})
-
-	t.Run("rejects invalid dimensions", func(t *testing.T) {
-		cases := []map[string]any{
-			{
-				"mode":   model.PromptModeTxt2Img,
-				"prompt": "hello",
-				"height": 512,
-			},
-			{
-				"mode":   model.PromptModeTxt2Img,
-				"prompt": "hello",
-				"width":  0,
-				"height": 512,
-			},
-			{
-				"mode":   model.PromptModeTxt2Img,
-				"prompt": "hello",
-				"width":  512,
-				"height": -1,
-			},
-		}
-
-		for i, body := range cases {
-			t.Run(string(rune('a'+i)), func(t *testing.T) {
-				recorder := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
-				if recorder.Code != http.StatusBadRequest {
-					t.Fatalf("unexpected status: %d", recorder.Code)
-				}
-			})
 		}
 	})
 }
@@ -258,8 +283,6 @@ func TestGenerateImg2ImgReferenceDecouple(t *testing.T) {
 		"mode":                model.PromptModeImg2Img,
 		"prompt":              "hello",
 		"model":               "gemini-3-pro-image",
-		"width":               512,
-		"height":              512,
 		"reference_image_ids": []string{sourceAsset.ID},
 	})
 	if recorder.Code != http.StatusOK {
@@ -267,20 +290,25 @@ func TestGenerateImg2ImgReferenceDecouple(t *testing.T) {
 	}
 
 	var payload struct {
-		Node model.Node `json:"node"`
+		Node    model.Node      `json:"node"`
+		Results []model.Result `json:"results"`
 	}
 	if err := json.NewDecoder(recorder.Body).Decode(&payload); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(payload.Node.ReferenceImageIDs) != 1 {
-		t.Fatalf("unexpected reference ids: %#v", payload.Node.ReferenceImageIDs)
+	if len(payload.Results) != 1 {
+		t.Fatalf("expected one result, got %d", len(payload.Results))
 	}
-	if payload.Node.ReferenceImageIDs[0] == sourceAsset.ID {
+	refIDs := payload.Results[0].ReferenceImageIDs
+	if len(refIDs) != 1 {
+		t.Fatalf("unexpected reference ids: %#v", refIDs)
+	}
+	if refIDs[0] == sourceAsset.ID {
 		t.Fatalf("reference id should be decoupled, got source id: %s", sourceAsset.ID)
 	}
 
 	var copiedAsset model.Asset
-	if err := db.First(&copiedAsset, "id = ?", payload.Node.ReferenceImageIDs[0]).Error; err != nil {
+	if err := db.First(&copiedAsset, "id = ?", refIDs[0]).Error; err != nil {
 		t.Fatalf("load copied asset: %v", err)
 	}
 	if copiedAsset.Domain != model.AssetDomainImg2Img {
@@ -344,8 +372,6 @@ func TestGenerateImg2ImgReferenceCopyFailureNoHalfState(t *testing.T) {
 		"mode":                model.PromptModeImg2Img,
 		"prompt":              "hello",
 		"model":               "gemini-3-pro-image",
-		"width":               512,
-		"height":              512,
 		"reference_image_ids": []string{brokenAsset.ID},
 	})
 	if recorder.Code != http.StatusInternalServerError {
@@ -383,8 +409,7 @@ func TestRerollContract(t *testing.T) {
 		"mode":   model.PromptModeTxt2Img,
 		"prompt": "hello-reroll",
 		"model":  "gemini-3-pro-image",
-		"width":  512,
-		"height": 512,
+		"params": map[string]any{"aspect_ratio": "1:1", "image_size": "1K"},
 	})
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create node failed: %d body=%s", createRec.Code, createRec.Body.String())
@@ -409,23 +434,10 @@ func TestRerollContract(t *testing.T) {
 	}
 
 	rerollRec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+createPayload.Node.ID+"/reroll", map[string]any{
-		"aspect_ratio": "16:9",
-		"image_size":   "2K",
+		"params": map[string]any{"aspect_ratio": "16:9", "image_size": "2K"},
 	})
 	if rerollRec.Code != http.StatusOK {
 		t.Fatalf("reroll failed: %d body=%s", rerollRec.Code, rerollRec.Body.String())
-	}
-	var rerollPayload struct {
-		Node model.Node `json:"node"`
-	}
-	if err := json.NewDecoder(rerollRec.Body).Decode(&rerollPayload); err != nil {
-		t.Fatalf("decode reroll response: %v", err)
-	}
-	if rerollPayload.Node.AspectRatio == nil || *rerollPayload.Node.AspectRatio != "16:9" {
-		t.Fatalf("unexpected reroll aspect_ratio: %#v", rerollPayload.Node.AspectRatio)
-	}
-	if rerollPayload.Node.ImageSize == nil || *rerollPayload.Node.ImageSize != "2K" {
-		t.Fatalf("unexpected reroll image_size: %#v", rerollPayload.Node.ImageSize)
 	}
 
 	var nodeCountAfter int64
@@ -443,14 +455,31 @@ func TestRerollContract(t *testing.T) {
 		t.Fatalf("reroll should append result: before=%d after=%d", resultCountBefore, resultCountAfter)
 	}
 
+	// Latest result should carry the overridden params.
+	var latest model.Result
+	if err := db.Where("node_id = ?", createPayload.Node.ID).Order("created_at desc").First(&latest).Error; err != nil {
+		t.Fatalf("load latest result: %v", err)
+	}
+	var latestParams map[string]any
+	if err := json.Unmarshal(latest.Params, &latestParams); err != nil {
+		t.Fatalf("decode latest params: %v", err)
+	}
+	if latestParams["image_size"] != "2K" || latestParams["aspect_ratio"] != "16:9" {
+		t.Fatalf("expected reroll params to override: %#v", latestParams)
+	}
+
+	// Extra keys outside {model, params} should be rejected.
 	invalidRec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+createPayload.Node.ID+"/reroll", map[string]any{"prompt": "override", "model": "gpt-image-2"})
 	if invalidRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected reroll override rejected, got: %d", invalidRec.Code)
 	}
 
-	invalidSizeRec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+createPayload.Node.ID+"/reroll", map[string]any{"image_size": "3K"})
+	// Invalid param value rejected.
+	invalidSizeRec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+createPayload.Node.ID+"/reroll", map[string]any{
+		"params": map[string]any{"image_size": "8K"},
+	})
 	if invalidSizeRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected reroll invalid image_size rejected, got: %d", invalidSizeRec.Code)
+		t.Fatalf("expected reroll invalid image_size rejected, got: %d body=%s", invalidSizeRec.Code, invalidSizeRec.Body.String())
 	}
 
 	notFoundRec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/not-exist/reroll", map[string]any{})
@@ -508,8 +537,6 @@ func TestGeneratePersistsAndReturnsFragments(t *testing.T) {
 		"prompt":    "plain prompt",
 		"model":     "gemini-3-pro-image",
 		"fragments": fragments,
-		"width":     512,
-		"height":    512,
 	})
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create with fragments failed: %d body=%s", createRec.Code, createRec.Body.String())
@@ -560,34 +587,32 @@ func TestGenerateRejectsInvalidFragments(t *testing.T) {
 		{
 			"mode":      model.PromptModeTxt2Img,
 			"prompt":    "hello",
+			"model":     "gemini-3-pro-image",
 			"fragments": []any{123},
-			"width":     512,
-			"height":    512,
 		},
 		{
 			"mode":   model.PromptModeTxt2Img,
 			"prompt": "hello",
+			"model":  "gemini-3-pro-image",
 			"fragments": map[string]any{
 				"groups":  validState["groups"],
 				"prompts": validState["prompts"],
 			},
-			"width":  512,
-			"height": 512,
 		},
 		{
 			"mode":   model.PromptModeTxt2Img,
 			"prompt": "hello",
+			"model":  "gemini-3-pro-image",
 			"fragments": map[string]any{
 				"groupOrder": []any{"missing-group"},
 				"groups":     validState["groups"],
 				"prompts":    validState["prompts"],
 			},
-			"width":  512,
-			"height": 512,
 		},
 		{
 			"mode":   model.PromptModeTxt2Img,
 			"prompt": "hello",
+			"model":  "gemini-3-pro-image",
 			"fragments": map[string]any{
 				"groupOrder": []any{"g1"},
 				"groups": map[string]any{
@@ -600,8 +625,6 @@ func TestGenerateRejectsInvalidFragments(t *testing.T) {
 				},
 				"prompts": validState["prompts"],
 			},
-			"width":  512,
-			"height": 512,
 		},
 	}
 
@@ -619,8 +642,6 @@ func TestGenerateRejectsInvalidFragments(t *testing.T) {
 		"prompt":    "hello",
 		"model":     "gemini-3-pro-image",
 		"fragments": validState,
-		"width":     512,
-		"height":    512,
 	})
 	if validRec.Code != http.StatusOK {
 		t.Fatalf("expected valid fragments accepted, got=%d body=%s", validRec.Code, validRec.Body.String())
@@ -631,8 +652,6 @@ func TestGenerateRejectsInvalidFragments(t *testing.T) {
 		"prompt":    "hello-numeric-ts",
 		"model":     "gemini-3-pro-image",
 		"fragments": numericTimestampPromptCollectionState(),
-		"width":     512,
-		"height":    512,
 	})
 	if numericRec.Code != http.StatusOK {
 		t.Fatalf("expected numeric timestamp fragments accepted, got=%d body=%s", numericRec.Code, numericRec.Body.String())
@@ -646,9 +665,8 @@ func TestGenerateRejectsInvalidFragments(t *testing.T) {
 	emptyTimestampRec := performJSONRequest(t, router, http.MethodPost, "/api/generate", map[string]any{
 		"mode":      model.PromptModeTxt2Img,
 		"prompt":    "hello-empty-ts",
+		"model":     "gemini-3-pro-image",
 		"fragments": emptyTimestampState,
-		"width":     512,
-		"height":    512,
 	})
 	if emptyTimestampRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected empty string timestamp rejected, got=%d body=%s", emptyTimestampRec.Code, emptyTimestampRec.Body.String())
@@ -663,8 +681,6 @@ func TestGenerateRerollKeepsFragments(t *testing.T) {
 		"prompt":    "hello-reroll",
 		"model":     "gemini-3-pro-image",
 		"fragments": validPromptCollectionState(),
-		"width":     512,
-		"height":    512,
 	})
 	if createRec.Code != http.StatusOK {
 		t.Fatalf("create node failed: %d body=%s", createRec.Code, createRec.Body.String())
@@ -699,14 +715,12 @@ func TestGenerateRerollKeepsFragments(t *testing.T) {
 	}
 }
 
-// --- Group 4D: registry-driven validation + reroll model overrides ---
+// --- registry-driven validation + reroll model overrides ---
 
 func baseGenerateBody() map[string]any {
 	return map[string]any{
 		"mode":   model.PromptModeTxt2Img,
 		"prompt": "hello",
-		"width":  512,
-		"height": 512,
 	}
 }
 
@@ -736,8 +750,8 @@ func TestGenerate_unknownModel_400invalid(t *testing.T) {
 	}
 	var payload map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&payload)
-	if payload["error"] != "invalid" {
-		t.Fatalf("expected error=invalid, got: %#v", payload["error"])
+	if payload["error"] != "unknown_model" {
+		t.Fatalf("expected error=unknown_model, got: %#v", payload["error"])
 	}
 }
 
@@ -756,80 +770,110 @@ func TestGenerate_disabledModel_400modelDisabled(t *testing.T) {
 	}
 }
 
-func TestGenerate_sizeNotInModelAllowlist_400invalid(t *testing.T) {
+func TestGenerate_paramsOutOfEnum_400invalid_withFields(t *testing.T) {
 	router, _, _ := setupGenerateRouter(t)
 	body := baseGenerateBody()
 	body["model"] = "gpt-image-2"
-	body["image_size"] = "4K" // gpt-image-2 only allows 1K/2K
+	body["params"] = map[string]any{"size": "never-valid"}
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 size not in allowlist, got: %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 400 size invalid, got: %d body=%s", rec.Code, rec.Body.String())
 	}
 	var payload map[string]any
-	_ = json.NewDecoder(rec.Body).Decode(&payload)
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
 	if payload["error"] != "invalid" {
 		t.Fatalf("expected error=invalid, got: %#v", payload["error"])
 	}
-}
-
-func TestGenerate_ratioNotInModelAllowlist_400invalid(t *testing.T) {
-	router, _, _ := setupGenerateRouter(t)
-	body := baseGenerateBody()
-	body["model"] = "gpt-image-2"
-	body["aspect_ratio"] = "21:9" // only gemini allows 21:9
-	rec := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 ratio not in allowlist, got: %d body=%s", rec.Code, rec.Body.String())
-	}
-	var payload map[string]any
-	_ = json.NewDecoder(rec.Body).Decode(&payload)
-	if payload["error"] != "invalid" {
-		t.Fatalf("expected error=invalid, got: %#v", payload["error"])
+	if _, ok := payload["fields"]; !ok {
+		t.Fatalf("expected fields array in error body: %#v", payload)
 	}
 }
 
-func TestGenerate_validRequest_200_withModelIDPersisted(t *testing.T) {
+func TestGenerate_validGPTImageRequest_dispatchesImagesGenerations(t *testing.T) {
 	router, db, _, recorder := setupGenerateRouterWithRecorder(t)
 
 	body := baseGenerateBody()
 	body["model"] = "gpt-image-2"
+	body["params"] = map[string]any{"size": "1024x1024", "quality": "high"}
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	var payload struct {
-		Node model.Node `json:"node"`
+		Node    model.Node      `json:"node"`
+		Results []model.Result  `json:"results"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if payload.Node.ModelID != "gpt-image-2" {
-		t.Fatalf("expected response node.model_id=gpt-image-2, got: %q", payload.Node.ModelID)
+	if len(payload.Results) == 0 {
+		t.Fatalf("expected at least one result")
+	}
+	if payload.Results[0].ModelID != "gpt-image-2" {
+		t.Fatalf("expected result.model_id=gpt-image-2, got %q", payload.Results[0].ModelID)
 	}
 
-	var persisted model.Node
-	if err := db.First(&persisted, "id = ?", payload.Node.ID).Error; err != nil {
-		t.Fatalf("load persisted node: %v", err)
+	var persisted model.Result
+	if err := db.Where("node_id = ?", payload.Node.ID).First(&persisted).Error; err != nil {
+		t.Fatalf("load persisted result: %v", err)
 	}
 	if persisted.ModelID != "gpt-image-2" {
-		t.Fatalf("expected persisted model_id=gpt-image-2, got: %q", persisted.ModelID)
+		t.Fatalf("expected persisted result.model_id=gpt-image-2, got %q", persisted.ModelID)
 	}
-
-	proxyBody := recorder.last()
+	if recorder.lastPath() != "/images/generations" {
+		t.Fatalf("expected proxy hit /images/generations, got %q", recorder.lastPath())
+	}
+	proxyBody := recorder.lastJSONBody()
 	if proxyBody == nil {
-		t.Fatalf("expected proxy to have received a request body")
+		t.Fatalf("expected JSON body recorded for images/generations")
 	}
 	if proxyBody["model"] != "gpt-image-2" {
 		t.Fatalf("expected proxy body.model=gpt-image-2, got: %#v", proxyBody["model"])
 	}
+	if proxyBody["size"] != "1024x1024" || proxyBody["quality"] != "high" {
+		t.Fatalf("expected size/quality propagated, got: %#v", proxyBody)
+	}
 }
 
-func seedNodeForReroll(t *testing.T, router *gin.Engine, modelID string) string {
+func TestGenerate_validGeminiRequest_dispatchesChatCompletions(t *testing.T) {
+	router, _, _, recorder := setupGenerateRouterWithRecorder(t)
+
+	body := baseGenerateBody()
+	body["model"] = "gemini-3-pro-image"
+	body["params"] = map[string]any{"aspect_ratio": "16:9", "image_size": "2K"}
+	rec := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	if recorder.lastPath() != "/chat/completions" {
+		t.Fatalf("expected proxy hit /chat/completions, got %q", recorder.lastPath())
+	}
+	proxyBody := recorder.lastJSONBody()
+	if proxyBody == nil {
+		t.Fatalf("expected JSON body recorded for chat/completions")
+	}
+	if proxyBody["model"] != "gemini-3-pro-image" {
+		t.Fatalf("expected proxy body.model=gemini-3-pro-image, got: %#v", proxyBody["model"])
+	}
+	imgCfg, ok := proxyBody["image_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected proxy body.image_config object, got: %#v", proxyBody["image_config"])
+	}
+	if imgCfg["aspect_ratio"] != "16:9" || imgCfg["image_size"] != "2K" {
+		t.Fatalf("expected image_config populated, got: %#v", imgCfg)
+	}
+}
+
+func seedNodeForReroll(t *testing.T, router *gin.Engine, modelID string, params map[string]any) string {
 	t.Helper()
 	body := baseGenerateBody()
 	body["model"] = modelID
 	body["prompt"] = "seed-" + modelID
+	body["params"] = params
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/generate", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("seed node failed: %d body=%s", rec.Code, rec.Body.String())
@@ -843,36 +887,46 @@ func seedNodeForReroll(t *testing.T, router *gin.Engine, modelID string) string 
 	return payload.Node.ID
 }
 
-func TestReroll_withoutModel_usesNodeModelID(t *testing.T) {
+func TestReroll_withoutOverrides_usesLatestResultModelAndParams(t *testing.T) {
 	router, _, _, recorder := setupGenerateRouterWithRecorder(t)
 
-	nodeID := seedNodeForReroll(t, router, "gpt-image-2")
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
 
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
 	}
-	proxyBody := recorder.last()
+	if recorder.lastPath() != "/images/generations" {
+		t.Fatalf("expected reroll to hit /images/generations, got %q", recorder.lastPath())
+	}
+	proxyBody := recorder.lastJSONBody()
 	if proxyBody == nil {
 		t.Fatalf("expected proxy request recorded")
 	}
 	if proxyBody["model"] != "gpt-image-2" {
 		t.Fatalf("expected proxy body.model=gpt-image-2, got: %#v", proxyBody["model"])
 	}
+	if proxyBody["size"] != "1024x1024" {
+		t.Fatalf("expected size reused from latest result, got: %#v", proxyBody["size"])
+	}
 }
 
-func TestReroll_withValidModel_writesBackAndOverrides(t *testing.T) {
+func TestReroll_withModelOverride_switchesModel(t *testing.T) {
 	router, db, _, recorder := setupGenerateRouterWithRecorder(t)
 
-	nodeID := seedNodeForReroll(t, router, "gemini-3-pro-image")
+	nodeID := seedNodeForReroll(t, router, "gemini-3-pro-image", map[string]any{"aspect_ratio": "1:1"})
 
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{
-		"model": "gpt-image-2",
+		"model":  "gpt-image-2",
+		"params": map[string]any{"size": "1024x1024"},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
 	}
-	proxyBody := recorder.last()
+	if recorder.lastPath() != "/images/generations" {
+		t.Fatalf("expected reroll override to hit /images/generations, got %q", recorder.lastPath())
+	}
+	proxyBody := recorder.lastJSONBody()
 	if proxyBody == nil {
 		t.Fatalf("expected proxy request recorded")
 	}
@@ -880,41 +934,41 @@ func TestReroll_withValidModel_writesBackAndOverrides(t *testing.T) {
 		t.Fatalf("expected proxy body.model=gpt-image-2 after override, got: %#v", proxyBody["model"])
 	}
 
-	var persisted model.Node
-	if err := db.First(&persisted, "id = ?", nodeID).Error; err != nil {
-		t.Fatalf("load persisted node: %v", err)
+	var latest model.Result
+	if err := db.Where("node_id = ?", nodeID).Order("created_at desc").First(&latest).Error; err != nil {
+		t.Fatalf("load latest result: %v", err)
 	}
-	if persisted.ModelID != "gpt-image-2" {
-		t.Fatalf("expected persisted model_id=gpt-image-2 after reroll override, got: %q", persisted.ModelID)
+	if latest.ModelID != "gpt-image-2" {
+		t.Fatalf("expected latest result model=gpt-image-2, got %q", latest.ModelID)
 	}
 }
 
-func TestReroll_withUnknownModel_400invalid(t *testing.T) {
+func TestReroll_withUnknownModel_400unknown(t *testing.T) {
 	router, _, _ := setupGenerateRouter(t)
-	nodeID := seedNodeForReroll(t, router, "gpt-image-2")
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
 
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{
 		"model": "never-heard-of",
 	})
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got: %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 400, got: %d", rec.Code)
 	}
 	var payload map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&payload)
-	if payload["error"] != "invalid" {
-		t.Fatalf("expected error=invalid, got: %#v", payload["error"])
+	if payload["error"] != "unknown_model" {
+		t.Fatalf("expected error=unknown_model, got: %#v", payload["error"])
 	}
 }
 
 func TestReroll_withDisabledModel_400modelDisabled(t *testing.T) {
 	router, _, _ := setupGenerateRouter(t)
-	nodeID := seedNodeForReroll(t, router, "gpt-image-2")
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
 
 	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{
 		"model": "disabled-model",
 	})
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got: %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 400, got: %d", rec.Code)
 	}
 	var payload map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&payload)
@@ -923,17 +977,80 @@ func TestReroll_withDisabledModel_400modelDisabled(t *testing.T) {
 	}
 }
 
-func TestReroll_withBadCombo_400invalid(t *testing.T) {
-	router, _, _ := setupGenerateRouter(t)
-	nodeID := seedNodeForReroll(t, router, "gpt-image-2")
+// When a node was persisted (Phase 1) but the upstream call failed (no Result
+// exists) and the client reroll request omits the model, the handler must
+// return a clear "model_required" error rather than the misleading
+// "unknown_model" produced by validating an empty model id.
+func TestReroll_nodeWithoutResult_noModelOverride_400modelRequired(t *testing.T) {
+	router, db, _ := setupGenerateRouter(t)
 
-	// gpt-image-2 does not allow 4K
-	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{
-		"model":      "gpt-image-2",
-		"image_size": "4K",
-	})
+	orphan := model.PromptNode{
+		ID:         "orphan-node-1",
+		Mode:       model.PromptModeTxt2Img,
+		Prompt:     "orphan",
+		Title:      "orphan",
+		LastUsedAt: mustParseRFC3339(t, "2026-04-28T00:00:00Z"),
+	}
+	if err := db.Create(&orphan).Error; err != nil {
+		t.Fatalf("create orphan node: %v", err)
+	}
+
+	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+orphan.ID+"/reroll", map[string]any{})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got: %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	_ = json.NewDecoder(rec.Body).Decode(&payload)
+	if payload["error"] != "model_required" {
+		t.Fatalf("expected error=model_required, got: %#v", payload["error"])
+	}
+}
+
+// Same orphan-node scenario, but the client supplies a model + params — the
+// reroll should succeed and create the first Result for the node.
+func TestReroll_nodeWithoutResult_withModelOverride_succeeds(t *testing.T) {
+	router, db, _, recorder := setupGenerateRouterWithRecorder(t)
+
+	orphan := model.PromptNode{
+		ID:         "orphan-node-2",
+		Mode:       model.PromptModeTxt2Img,
+		Prompt:     "orphan-with-model",
+		Title:      "orphan-with-model",
+		LastUsedAt: mustParseRFC3339(t, "2026-04-28T00:00:00Z"),
+	}
+	if err := db.Create(&orphan).Error; err != nil {
+		t.Fatalf("create orphan node: %v", err)
+	}
+
+	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+orphan.ID+"/reroll", map[string]any{
+		"model":  "gpt-image-2",
+		"params": map[string]any{"size": "1024x1024"},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
+	}
+	if recorder.lastPath() != "/images/generations" {
+		t.Fatalf("expected reroll to hit /images/generations, got %q", recorder.lastPath())
+	}
+	var latest model.Result
+	if err := db.Where("node_id = ?", orphan.ID).Order("created_at desc").First(&latest).Error; err != nil {
+		t.Fatalf("expected reroll to create a result for orphan node: %v", err)
+	}
+	if latest.ModelID != "gpt-image-2" {
+		t.Fatalf("expected latest result model=gpt-image-2, got %q", latest.ModelID)
+	}
+}
+
+func TestReroll_withBadParams_400invalid(t *testing.T) {
+	router, _, _ := setupGenerateRouter(t)
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
+
+	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{
+		"model":  "gpt-image-2",
+		"params": map[string]any{"size": "8K"},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got: %d", rec.Code)
 	}
 	var payload map[string]any
 	_ = json.NewDecoder(rec.Body).Decode(&payload)
@@ -942,9 +1059,8 @@ func TestReroll_withBadCombo_400invalid(t *testing.T) {
 	}
 }
 
-func TestNodesAPI_legacyDisabledModel_stillReadable(t *testing.T) {
-	// Seed a PromptNode with model_id for a disabled/legacy model and ensure
-	// /api/nodes/:id still returns it with the model_id intact.
+func TestNodesAPI_nodeIsSlim(t *testing.T) {
+	// A legacy-disabled model id persisted on a Result must still be readable.
 	router, db, _ := setupGenerateRouter(t)
 	router.GET("/api/nodes/:id", (&NodesHandler{DB: db}).Get)
 
@@ -952,25 +1068,39 @@ func TestNodesAPI_legacyDisabledModel_stillReadable(t *testing.T) {
 		ID:         "legacy-node-1",
 		Mode:       model.PromptModeTxt2Img,
 		Prompt:     "legacy",
-		ModelID:    "disabled-model",
 		Title:      "legacy",
 		LastUsedAt: mustParseRFC3339(t, "2026-02-08T00:00:00Z"),
 	}
 	if err := db.Create(&legacyNode).Error; err != nil {
 		t.Fatalf("create legacy node: %v", err)
 	}
+	legacyAsset := model.Asset{ID: "asset-legacy", Domain: model.AssetDomainTxt2Img, FilePath: "images/x/legacy.png", Origin: model.AssetOriginGenerated}
+	if err := db.Create(&legacyAsset).Error; err != nil {
+		t.Fatalf("create legacy asset: %v", err)
+	}
+	legacyResult := model.Result{ID: "result-legacy", NodeID: legacyNode.ID, AssetID: legacyAsset.ID, ModelID: "disabled-model", Params: []byte(`{}`)}
+	if err := db.Create(&legacyResult).Error; err != nil {
+		t.Fatalf("create legacy result: %v", err)
+	}
 
 	rec := performJSONRequest(t, router, http.MethodGet, "/api/nodes/"+legacyNode.ID, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for legacy disabled node, got: %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 200, got: %d body=%s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Node map[string]any `json:"node"`
+		Node    map[string]any   `json:"node"`
+		Results []map[string]any `json:"results"`
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if payload.Node["model_id"] != "disabled-model" {
-		t.Fatalf("expected node.model_id=disabled-model, got: %#v", payload.Node["model_id"])
+	if _, present := payload.Node["model_id"]; present {
+		t.Fatalf("slim node must not carry model_id: %#v", payload.Node)
+	}
+	if len(payload.Results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(payload.Results))
+	}
+	if payload.Results[0]["model_id"] != "disabled-model" {
+		t.Fatalf("expected result.model_id=disabled-model, got: %#v", payload.Results[0]["model_id"])
 	}
 }

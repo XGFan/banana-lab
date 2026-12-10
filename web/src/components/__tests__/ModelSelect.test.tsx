@@ -6,6 +6,8 @@ import type { ModelInfo } from '../../lib/api'
 const makeModel = (id: string, label: string): ModelInfo => ({
   id,
   label,
+  adapter: 'openai_images',
+  enabled: true,
   allowed_sizes: ['1K', '2K'],
   allowed_aspect_ratios: ['1:1', '3:2'],
   default_size: '1K',

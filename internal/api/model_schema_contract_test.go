@@ -27,7 +27,7 @@ func setupNodesRouter(t *testing.T) (*gin.Engine, *model.Node, *model.Asset, *mo
 	}
 
 	now := mustParseRFC3339(t, "2026-02-08T00:00:00Z")
-	node := model.PromptNode{ID: "node-contract", Mode: model.PromptModeTxt2Img, Prompt: "p", ModelID: "gemini-3-pro-image", Title: "p", LastUsedAt: now}
+	node := model.PromptNode{ID: "node-contract", Mode: model.PromptModeTxt2Img, Prompt: "p", Title: "p", LastUsedAt: now}
 	if err := db.Create(&node).Error; err != nil {
 		t.Fatalf("create node: %v", err)
 	}
@@ -35,7 +35,7 @@ func setupNodesRouter(t *testing.T) (*gin.Engine, *model.Node, *model.Asset, *mo
 	if err := db.Create(&asset).Error; err != nil {
 		t.Fatalf("create asset: %v", err)
 	}
-	result := model.Result{ID: "result-contract", NodeID: node.ID, AssetID: asset.ID}
+	result := model.Result{ID: "result-contract", NodeID: node.ID, AssetID: asset.ID, ModelID: "gemini-3-pro-image", Params: []byte(`{"aspect_ratio":"1:1"}`)}
 	if err := db.Create(&result).Error; err != nil {
 		t.Fatalf("create result: %v", err)
 	}
@@ -91,6 +91,15 @@ func TestSchemaResultsAssetsMigrationContract(t *testing.T) {
 	if !migrator.HasColumn(&model.Result{}, "source_domain") {
 		t.Fatalf("missing column: results.source_domain")
 	}
+	if !migrator.HasColumn(&model.Result{}, "model_id") {
+		t.Fatalf("missing column: results.model_id")
+	}
+	if !migrator.HasColumn(&model.Result{}, "params") {
+		t.Fatalf("missing column: results.params")
+	}
+	if !migrator.HasColumn(&model.Result{}, "reference_image_ids") {
+		t.Fatalf("missing column: results.reference_image_ids")
+	}
 	if !migrator.HasColumn(&model.PromptNode{}, "mode") {
 		t.Fatalf("missing column: prompt_nodes.mode")
 	}
@@ -115,30 +124,16 @@ func TestSchemaResultsAssetsMigrationContract(t *testing.T) {
 	if !migrator.HasColumn(&model.PromptNode{}, "deleted_at") {
 		t.Fatalf("missing column: prompt_nodes.deleted_at")
 	}
-	if !migrator.HasColumn(&model.PromptNode{}, "negative_prompt") {
-		t.Fatalf("missing column: prompt_nodes.negative_prompt")
+	// Dropped columns:
+	for _, col := range []string{
+		"model_id", "aspect_ratio", "image_size", "negative_prompt",
+		"cfg_scale", "seed", "steps", "reference_image_ids",
+	} {
+		if migrator.HasColumn(&model.PromptNode{}, col) {
+			t.Fatalf("unexpected legacy column on prompt_nodes: %s", col)
+		}
 	}
-	if !migrator.HasColumn(&model.PromptNode{}, "cfg_scale") {
-		t.Fatalf("missing column: prompt_nodes.cfg_scale")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "aspect_ratio") {
-		t.Fatalf("missing column: prompt_nodes.aspect_ratio")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "image_size") {
-		t.Fatalf("missing column: prompt_nodes.image_size")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "seed") {
-		t.Fatalf("missing column: prompt_nodes.seed")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "steps") {
-		t.Fatalf("missing column: prompt_nodes.steps")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "reference_image_ids") {
-		t.Fatalf("missing column: prompt_nodes.reference_image_ids")
-	}
-	if !migrator.HasColumn(&model.PromptNode{}, "model_id") {
-		t.Fatalf("missing column: prompt_nodes.model_id")
-	}
+	// Legacy-legacy columns that were retired earlier.
 	if migrator.HasColumn(&model.PromptNode{}, "root_node_id") {
 		t.Fatalf("unexpected legacy column: prompt_nodes.root_node_id")
 	}
@@ -164,7 +159,7 @@ func TestModelResultDefaultStatusContract(t *testing.T) {
 	}
 
 	now := mustParseRFC3339(t, "2026-02-08T00:00:01Z")
-	node := model.PromptNode{ID: "node-model", Mode: model.PromptModeTxt2Img, Prompt: "prompt", ModelID: "gemini-3-pro-image", Title: "prompt", LastUsedAt: now}
+	node := model.PromptNode{ID: "node-model", Mode: model.PromptModeTxt2Img, Prompt: "prompt", Title: "prompt", LastUsedAt: now}
 	if err := db.Create(&node).Error; err != nil {
 		t.Fatalf("create node: %v", err)
 	}
@@ -173,7 +168,7 @@ func TestModelResultDefaultStatusContract(t *testing.T) {
 		t.Fatalf("create asset: %v", err)
 	}
 
-	result := model.Result{ID: "result-model", NodeID: node.ID, AssetID: asset.ID}
+	result := model.Result{ID: "result-model", NodeID: node.ID, AssetID: asset.ID, ModelID: "gemini-3-pro-image"}
 	if err := db.Create(&result).Error; err != nil {
 		t.Fatalf("create result: %v", err)
 	}
@@ -229,8 +224,11 @@ func TestContractNodesResponseIncludesResults(t *testing.T) {
 	if !ok {
 		t.Fatalf("unexpected node payload: %#v", payload["node"])
 	}
-	if _, ok := nodeJSON["model_id"]; !ok {
-		t.Fatalf("expected node.model_id to be present in JSON response: %#v", nodeJSON)
+	// The slim node MUST NOT expose per-model params.
+	for _, key := range []string{"model_id", "aspect_ratio", "image_size", "negative_prompt", "cfg_scale", "seed", "steps", "reference_image_ids"} {
+		if _, present := nodeJSON[key]; present {
+			t.Fatalf("slim node must not carry %q: %#v", key, nodeJSON)
+		}
 	}
 	results, ok := payload["results"].([]any)
 	if !ok || len(results) != 1 {
@@ -245,5 +243,11 @@ func TestContractNodesResponseIncludesResults(t *testing.T) {
 	}
 	if first["status"] != model.ResultStatusActive {
 		t.Fatalf("unexpected result status: %#v", first["status"])
+	}
+	if first["model_id"] != "gemini-3-pro-image" {
+		t.Fatalf("expected result.model_id populated: %#v", first["model_id"])
+	}
+	if _, ok := first["params"]; !ok {
+		t.Fatalf("expected result.params present: %#v", first)
 	}
 }

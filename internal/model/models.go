@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -172,27 +173,19 @@ func (s PromptCollectionState) Clone() PromptCollectionState {
 }
 
 type PromptNode struct {
-	ID                string                `gorm:"primaryKey" json:"id"`
-	ParentID          *string               `gorm:"column:parent_id;index" json:"parent_id,omitempty"`
-	Mode              string                `gorm:"column:mode;not null;index:idx_prompt_nodes_mode_pinned_last_used,priority:1" json:"mode"`
-	Prompt            string                `gorm:"column:prompt;not null" json:"prompt"`
-	ModelID           string                `gorm:"column:model_id;not null;default:'';index" json:"model_id"`
-	Fragments         PromptCollectionState `gorm:"column:fragments;type:text" json:"fragments"`
-	Title             string                `gorm:"column:title;not null" json:"title"`
-	Pinned            bool                  `gorm:"column:pinned;not null;default:false;index:idx_prompt_nodes_mode_pinned_last_used,priority:2" json:"pinned"`
-	SortOrder         *int                  `gorm:"column:sort_order;index" json:"sort_order,omitempty"`
-	LastUsedAt        time.Time             `gorm:"column:last_used_at;not null;index:idx_prompt_nodes_mode_pinned_last_used,priority:3" json:"last_used_at"`
-	ArchivedAt        *time.Time            `gorm:"column:archived_at;index" json:"archived_at,omitempty"`
-	NegativePrompt    *string               `gorm:"column:negative_prompt" json:"negative_prompt,omitempty"`
-	CfgScale          *float64              `gorm:"column:cfg_scale" json:"cfg_scale,omitempty"`
-	AspectRatio       *string               `gorm:"column:aspect_ratio" json:"aspect_ratio,omitempty"`
-	ImageSize         *string               `gorm:"column:image_size" json:"image_size,omitempty"`
-	Seed              *int64                `gorm:"column:seed" json:"seed,omitempty"`
-	Steps             *int                  `gorm:"column:steps" json:"steps,omitempty"`
-	ReferenceImageIDs StringSlice           `gorm:"column:reference_image_ids;type:text" json:"reference_image_ids,omitempty"`
-	CreatedAt         time.Time             `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt         time.Time             `gorm:"column:updated_at" json:"updated_at"`
-	DeletedAt         *time.Time            `gorm:"column:deleted_at;index" json:"deleted_at,omitempty"`
+	ID         string                `gorm:"primaryKey" json:"id"`
+	ParentID   *string               `gorm:"column:parent_id;index" json:"parent_id,omitempty"`
+	Mode       string                `gorm:"column:mode;not null;index:idx_prompt_nodes_mode_pinned_last_used,priority:1" json:"mode"`
+	Prompt     string                `gorm:"column:prompt;not null" json:"prompt"`
+	Fragments  PromptCollectionState `gorm:"column:fragments;type:text" json:"fragments"`
+	Title      string                `gorm:"column:title;not null" json:"title"`
+	Pinned     bool                  `gorm:"column:pinned;not null;default:false;index:idx_prompt_nodes_mode_pinned_last_used,priority:2" json:"pinned"`
+	SortOrder  *int                  `gorm:"column:sort_order;index" json:"sort_order,omitempty"`
+	LastUsedAt time.Time             `gorm:"column:last_used_at;not null;index:idx_prompt_nodes_mode_pinned_last_used,priority:3" json:"last_used_at"`
+	ArchivedAt *time.Time            `gorm:"column:archived_at;index" json:"archived_at,omitempty"`
+	CreatedAt  time.Time             `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt  time.Time             `gorm:"column:updated_at" json:"updated_at"`
+	DeletedAt  *time.Time            `gorm:"column:deleted_at;index" json:"deleted_at,omitempty"`
 }
 
 func (PromptNode) TableName() string {
@@ -215,16 +208,19 @@ func (PromptSnippet) TableName() string {
 }
 
 type Result struct {
-	ID            string     `gorm:"primaryKey" json:"id"`
-	NodeID        string     `gorm:"column:node_id;not null;index" json:"node_id"`
-	AssetID       string     `gorm:"column:asset_id;not null;index" json:"asset_id"`
-	Status        string     `gorm:"column:status;not null;default:active;index" json:"status"`
-	SourceAssetID *string    `gorm:"column:source_asset_id;index" json:"source_asset_id,omitempty"`
-	SourceDomain  *string    `gorm:"column:source_domain" json:"source_domain,omitempty"`
-	ArchivedAt    *time.Time `gorm:"column:archived_at" json:"archived_at,omitempty"`
-	DeletedAt     *time.Time `gorm:"column:deleted_at" json:"deleted_at,omitempty"`
-	CreatedAt     time.Time  `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt     time.Time  `gorm:"column:updated_at" json:"updated_at"`
+	ID                string         `gorm:"primaryKey" json:"id"`
+	NodeID            string         `gorm:"column:node_id;not null;index" json:"node_id"`
+	AssetID           string         `gorm:"column:asset_id;not null;index" json:"asset_id"`
+	ModelID           string         `gorm:"column:model_id;not null;default:'';index" json:"model_id"`
+	Params            datatypes.JSON `gorm:"column:params;type:text" json:"params"`
+	ReferenceImageIDs StringSlice    `gorm:"column:reference_image_ids;type:text" json:"reference_image_ids,omitempty"`
+	Status            string         `gorm:"column:status;not null;default:active;index" json:"status"`
+	SourceAssetID     *string        `gorm:"column:source_asset_id;index" json:"source_asset_id,omitempty"`
+	SourceDomain      *string        `gorm:"column:source_domain" json:"source_domain,omitempty"`
+	ArchivedAt        *time.Time     `gorm:"column:archived_at" json:"archived_at,omitempty"`
+	DeletedAt         *time.Time     `gorm:"column:deleted_at" json:"deleted_at,omitempty"`
+	CreatedAt         time.Time      `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt         time.Time      `gorm:"column:updated_at" json:"updated_at"`
 }
 
 func (r *Result) BeforeCreate(_ *gorm.DB) error {

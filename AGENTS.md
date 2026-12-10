@@ -24,6 +24,8 @@ npm run test:e2e                             # Playwright
 npx playwright test tests/e2e/smoke.spec.ts  # 单个 E2E 文件
 ```
 - 后端代码默认端口为 `8080`，而 Vite 代理默认指向 `8000`；`config.yaml` 未入库，本地联调需让两者一致（设 `server_port`/`SERVER_PORT` 或 `VITE_BACKEND_ORIGIN`）。
+- `./dev.sh`（仓库根目录）：先构建 `web/dist`，再同时启动后端（`BACKEND_PORT`，默认 8000）与 Vite（`FRONTEND_PORT`，默认 5173）；Go 代码改动后需重启脚本。
+- `@xgfan/prompt-editor` 依赖本地 tarball `../../prompt-portal/dist-pack/xgfan-prompt-editor-0.0.1.tgz`（相对 `web/`），缺失时 `npm install` 会失败。
 - 根目录 `playwright.config.ts` 复用 `web/playwright.config.ts`，也可在根目录执行 `npx playwright test`。
 
 ### E2E 启动细节（`web/playwright.config.ts`）
@@ -47,12 +49,16 @@ PROXY_BASE_URL=http://127.0.0.1:18081 PROXY_AUTH_HEADER_VALUE=mock go test ./...
 
 ## 架构要点
 - 单个 Go 二进制（`cmd/server`）同时提供 `/api/*` JSON API、`/assets/images` 与 `/assets/uploads` 静态目录，以及内嵌的 Vite 构建产物（SPA fallback）。
-- 配置优先级：环境变量 > `config.yaml` > 代码默认值。模型注册表只来自 `config.yaml` 的 `models:` 数组，首个条目为默认模型；`MODEL_ID` 环境变量已弃用、不再读取。
-- 已禁用的模型仍可 `Lookup` 到，以便历史节点的 `model_id` 正常解析；生成请求的（模型, 尺寸, 比例）由 `Registry.IsValid` 校验，区分 `invalid` 与 `model_disabled`。
 - API 路由全部在 `cmd/server/main.go` 注册，`internal/api/router.go` 只注册 `/api/health`。
-- SQLite：`model.Open` 强制 WAL 与 `max_open_conns=1`；`EnsureLegacySchemaGuard` 遇到旧 `sessions`/`nodes` 表结构会拒绝启动，除非设置 `BANANA_FORCE_RESET_DB=1`。`PromptNode.model_id` 为 NOT NULL 列，由原生 SQL ALTER 加列，`Migrate` 将空值幂等回填为 `gemini-3-pro-image`。
-- 生成并发由 `ConcurrencyLimiter` 控制（`MAX_CONCURRENT`，默认 1）。
-- 数据模型：`PromptNode` 为核心实体，承载 prompt 与参数、树的父指针及参考图 ID；`image_size` 既持久化在节点上，又作为 `image_config.image_size` 透传给上游，可选值由各模型的 `allowed_sizes` 决定。`Result` 关联 `PromptNode` 与 `Asset`，`status` 为 `active`/`archived`/`deleted`，`source_asset_id`/`source_domain` 记录 img2img / reroll 来源。`Asset.domain` 为 `txt2img`/`img2img`，`Asset.origin` 为 `generated`/`uploaded`。
+- 配置优先级：环境变量 > `config.yaml` > 代码默认值。`MODEL_ID` 环境变量已弃用、不再读取。
+- 多模型链路（新增模型需同时覆盖以下几处）：
+  - `config.yaml` 的 `models:` 数组是唯一的模型注册表，首个条目为默认模型且必须 `enabled`。每项须声明 `adapter`（`openai_images` | `gemini_chat_completions`），并经 `model_type`（缺省取 `id`）对应到 `internal/config/schemas/` 中内嵌的 JSON Schema（draft-07），对应不上则启动失败。
+  - 参数 schema 由后端持有，经 `GET /api/models/:id/params_schema` 下发；前端 `ParamPanel` 按 schema 自绘表单（未使用 rjsf）。
+  - `POST /api/generate` 与 reroll 用 `Registry.ValidateParams` 按 schema 校验 `params`，错误码区分 `unknown_model` / `model_disabled` / `invalid`（附字段错误）。已禁用的模型仍可 `Lookup`，以便解析历史结果的 `model_id`。
+  - `ProxyClient.Generate` 按模型 ID 从 `internal/service/adapter` 取适配器：`openai_images` 无源图走 `/images/generations`（JSON），有源图走 `/images/edits`（multipart）；`gemini_chat_completions` 走 `/chat/completions`，参考图以 data URL 内联。`cmd/mock-llm` 模拟这三个端点。
+- 数据模型：`PromptNode` 只承载 prompt、fragments、mode、标题与树的父指针；模型、参数与参考图记在 `Result` 上（`model_id`、`params` JSON、`reference_image_ids`），同一节点可挂多个模型的结果。每次 generate 都新建节点（`parent_node_id` 指向的父节点 mode 必须一致）；reroll 的模型缺省取节点最近一个 active 结果的模型，参数为该模型最近一次参数叠加请求中的覆盖项。`Result.status` 为 `active`/`archived`/`deleted`，`source_asset_id`/`source_domain` 记录 img2img / reroll 来源。`Asset.domain` 为 `txt2img`/`img2img`，`Asset.origin` 为 `generated`/`uploaded`。
+- SQLite：`model.Open` 强制 WAL 与 `max_open_conns=1`；`Migrate` 只做 AutoMigrate，不迁移数据。`EnsureLegacySchemaGuard` 遇到旧 `sessions`/`nodes` 表，或 `prompt_nodes` 残留已移除的列（`model_id`、`image_size` 等）时拒绝启动；设置 `BANANA_FORCE_RESET_DB=1` 会删表重建。
+- 生成并发由 `ConcurrencyLimiter` 控制（`MAX_CONCURRENT`，默认 1），超限返回 429 `busy`；上游失败但节点已落库时返回 502 `upstream` 并附带 `node`。
 
 ## 代码风格与约定
 

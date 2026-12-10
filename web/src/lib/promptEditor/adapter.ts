@@ -71,14 +71,17 @@ function toCollectionState(value: unknown): PromptCollectionState | null {
   } as PromptCollectionState;
 }
 
-function fragmentsToText(contentFragments: unknown): string {
-  if (!Array.isArray(contentFragments)) {
-    return '';
-  }
+function fragmentsAsPromptItems(contentFragments: unknown): Array<{ id: string; content: string }> {
+  if (!Array.isArray(contentFragments)) return [];
   return contentFragments
-    .map((f) => (isRecord(f) && typeof f.text === 'string' ? f.text : ''))
-    .filter((text) => text.trim().length > 0)
-    .join('\n');
+    .map((f, idx) => {
+      if (!isRecord(f)) return null;
+      const text = typeof f.text === 'string' ? f.text : '';
+      if (!text.trim()) return null;
+      const id = typeof f.id === 'string' && f.id.trim() ? f.id : `frag-${idx}`;
+      return { id, content: text };
+    })
+    .filter((p): p is { id: string; content: string } => p !== null);
 }
 
 export function emptyCollectionState(): PromptCollectionState {
@@ -192,28 +195,29 @@ export function libraryFromSnippets(snippets: PromptSnippet[]): PromptEditorLibr
 
   snippets.forEach((snippet) => {
     const groupId = snippet.id;
-    const promptId = `${snippet.id}::p0`;
-    const content = fragmentsToText(snippet.content_fragments);
     const now = snippet.updated_at || new Date().toISOString();
-    const hasContent = content.trim().length > 0;
+    // Each fragment becomes its own prompt item so the SDK can edit them
+    // independently and round-trip preserves multi-snippet groups.
+    const items = fragmentsAsPromptItems(snippet.content_fragments);
 
     state.groupOrder.push(groupId);
     state.groups[groupId] = {
       id: groupId,
       name: snippet.name,
-      promptIds: hasContent ? [promptId] : [],
+      promptIds: items.map((_, idx) => `${snippet.id}::p${idx}`),
       collapsed: false,
     };
 
-    if (hasContent) {
+    items.forEach((item, idx) => {
+      const promptId = `${snippet.id}::p${idx}`;
       state.prompts[promptId] = {
         id: promptId,
-        content: content,
+        content: item.content,
         type: 'text',
         createdAt: snippet.created_at || now,
         updatedAt: snippet.updated_at || now,
       };
-    }
+    });
   });
 
   return state as unknown as PromptEditorLibrary;
@@ -227,21 +231,23 @@ export function snippetsFromLibrary(library: PromptEditorLibrary): PromptSnippet
     const group = state.groups[groupId];
     if (!group) return null;
 
-    const contentParts: string[] = [];
+    // Preserve each prompt as a distinct fragment so a group with multiple
+    // snippets round-trips losslessly. Joining to a single string here is
+    // what caused merged snippets after reload.
+    const fragments: PromptFragment[] = [];
     if (group.promptIds) {
       group.promptIds.forEach((pid) => {
         const p = state.prompts[pid];
-        if (p) contentParts.push(p.content);
+        if (p && p.content.trim().length > 0) {
+          fragments.push({ type: 'text', text: p.content, id: pid });
+        }
       });
     }
-    
-    const joinedContent = contentParts.join('\n');
-    const hasContent = joinedContent.trim().length > 0;
 
     const snippet: PromptSnippet = {
       id: group.id,
       name: group.name,
-      content_fragments: hasContent ? [{ type: 'text', text: joinedContent }] : [],
+      content_fragments: fragments,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };

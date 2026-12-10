@@ -3,9 +3,20 @@ export type PromptMode = 'txt2img' | 'img2img';
 export interface ModelInfo {
   id: string;
   label: string;
-  allowed_sizes: string[];
-  allowed_aspect_ratios: string[];
-  default_size: string;
+  adapter: string;
+  enabled: boolean;
+  // Legacy fields kept for backward-compat with existing tests that construct ModelInfo
+  allowed_sizes?: string[];
+  allowed_aspect_ratios?: string[];
+  default_size?: string;
+}
+
+export interface ParamsSchema {
+  $schema?: string;
+  type?: string;
+  properties?: Record<string, unknown>;
+  additionalProperties?: boolean;
+  [key: string]: unknown;
 }
 
 export interface PromptFragment {
@@ -87,6 +98,9 @@ export interface Result {
   id: string;
   node_id: string;
   asset_id: string;
+  model_id?: string;
+  params?: Record<string, unknown>;
+  reference_image_ids?: string[];
   status: 'active' | 'archived' | 'deleted';
   source_asset_id?: string;
   source_domain?: string;
@@ -101,16 +115,18 @@ export interface GenerateRequest {
   parent_node_id?: string;
   prompt: string;
   fragments?: PromptCollectionState;
+  model: string;
+  params?: Record<string, unknown>;
+  reference_image_ids?: string[];
+  // Legacy fields kept for backward-compat with existing generatePayload tests
   negative_prompt?: string;
   cfg_scale?: number;
   aspect_ratio?: string;
   image_size?: string;
   seed?: number;
   steps?: number;
-  reference_image_ids: string[];
-  width: number;
-  height: number;
-  model: string;
+  width?: number;
+  height?: number;
 }
 
 export interface GenerateResponse {
@@ -147,6 +163,11 @@ export interface UpdatePromptSnippetRequest {
 export interface ApiError extends Error {
   status?: number;
   code?: string;
+  fields?: Array<{ path: string; message: string }>;
+  // Populated when the backend persisted the prompt node before failing
+  // (e.g., upstream image generation failed); the caller should navigate
+  // to this node so the prompt isn't lost.
+  node?: PromptNode<PromptFragment[]>;
 }
 
 export interface ArchiveItem {
@@ -178,6 +199,8 @@ async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let errorMessage = `API Error: ${response.status} ${response.statusText}`;
     let code: string | undefined;
+    let fields: Array<{ path: string; message: string }> | undefined;
+    let node: PromptNode<PromptFragment[]> | undefined;
     try {
       const errorData = await response.json();
       if (errorData && typeof errorData === 'object') {
@@ -187,6 +210,12 @@ async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
         } else if ('message' in errorData && errorData.message) {
           errorMessage = `${errorMessage} - ${errorData.message}`;
         }
+        if ('fields' in errorData && Array.isArray(errorData.fields)) {
+          fields = errorData.fields as Array<{ path: string; message: string }>;
+        }
+        if ('node' in errorData && errorData.node && typeof errorData.node === 'object') {
+          node = errorData.node as PromptNode<PromptFragment[]>;
+        }
       }
     } catch {
       // intentionally ignored
@@ -194,6 +223,8 @@ async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
     const apiError = new Error(errorMessage) as ApiError;
     apiError.status = response.status;
     apiError.code = code;
+    apiError.fields = fields;
+    apiError.node = node;
     throw apiError;
   }
 
@@ -315,12 +346,13 @@ export const api = {
     return apiFetch<{ node: PromptNode<PromptFragment[]>; images: Image[]; results?: Result[] }>(`/api/nodes/${id}`);
   },
 
-  async reroll(id: string, options?: { request_id?: string; aspect_ratio?: string; image_size?: string; model?: string }): Promise<GenerateResponse> {
-    const body: { request_id?: string; aspect_ratio?: string; image_size?: string; model?: string } = {};
+  async reroll(id: string, options?: { request_id?: string; aspect_ratio?: string; image_size?: string; model?: string; params?: Record<string, unknown> }): Promise<GenerateResponse> {
+    const body: Record<string, unknown> = {};
     if (options?.request_id) body.request_id = options.request_id;
     if (options?.aspect_ratio) body.aspect_ratio = options.aspect_ratio;
     if (options?.image_size) body.image_size = options.image_size;
     if (options?.model) body.model = options.model;
+    if (options?.params) body.params = options.params;
     return apiFetch<GenerateResponse>(`/api/prompts/${id}/reroll`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -351,4 +383,23 @@ export const api = {
 export async function getModels(): Promise<ModelInfo[]> {
   const res = await apiFetch<{ models: ModelInfo[] }>('/api/models');
   return res.models;
+}
+
+export async function fetchModels(): Promise<ModelInfo[]> {
+  const res = await apiFetch<{ models: ModelInfo[] }>('/api/models');
+  return res.models;
+}
+
+export async function fetchParamsSchema(modelId: string): Promise<ParamsSchema> {
+  const response = await fetch(`/api/models/${encodeURIComponent(modelId)}/params_schema`);
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error(`Unknown model: ${modelId}`);
+    }
+    if (response.status === 410) {
+      throw new Error(`Model disabled: ${modelId}`);
+    }
+    throw new Error(`Failed to fetch params schema for ${modelId}: ${response.status} ${response.statusText}`);
+  }
+  return response.json() as Promise<ParamsSchema>;
 }

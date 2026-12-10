@@ -8,14 +8,14 @@ import (
 )
 
 // minimalModelsYAML is a valid `models:` block with one enabled default model.
-// Tests that care about the registry contents add more entries or override.
+// JSON Schemas are sourced from code (see schemas.go); the model resolves to
+// a supported type via model_type.
 const minimalModelsYAML = `models:
   - id: test-default
     label: Test Default
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
 `
 
 func withTempDir(t *testing.T, fn func(dir string)) {
@@ -71,8 +71,6 @@ func TestRequiredConfig(t *testing.T) {
 			}
 		}
 
-		// Every "defaults" scenario needs a models: block because config.yaml
-		// is the sole source of truth for the registry.
 		writeConfigYAML(t, dir, minimalModelsYAML)
 
 		for _, missingKey := range []string{
@@ -110,6 +108,12 @@ func TestRequiredConfig(t *testing.T) {
 			if len(cfg.Models) != 1 || cfg.Models[0].ID != "test-default" {
 				t.Fatalf("unexpected Models: %+v", cfg.Models)
 			}
+			if cfg.Models[0].Adapter != "openai_images" {
+				t.Fatalf("unexpected adapter: %s", cfg.Models[0].Adapter)
+			}
+			if cfg.Models[0].ModelType != ModelTypeGPTImage2 {
+				t.Fatalf("unexpected model_type: %s", cfg.Models[0].ModelType)
+			}
 			if cfg.ServerPort != 8080 {
 				t.Fatalf("unexpected ServerPort: %d", cfg.ServerPort)
 			}
@@ -122,7 +126,7 @@ func TestRequiredConfig(t *testing.T) {
 			if cfg.LibraryPageSize != 20 {
 				t.Fatalf("unexpected LibraryPageSize: %d", cfg.LibraryPageSize)
 			}
-			if cfg.GenerateTimeout != 120*time.Second {
+			if cfg.GenerateTimeout != 300*time.Second {
 				t.Fatalf("unexpected GenerateTimeout: %s", cfg.GenerateTimeout)
 			}
 		})
@@ -144,20 +148,17 @@ models:
   - id: file-default
     label: File Default
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
   - id: file-secondary
     label: File Secondary
     enabled: false
-    allowed_sizes: ["1536x1024"]
-    allowed_aspect_ratios: ["3:2"]
-    default_size: "1536x1024"
+    adapter: gemini_chat_completions
+    model_type: gemini-3-pro-image
 `)
 		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), config, 0644); err != nil {
 			t.Fatalf("write config.yaml failed: %v", err)
 		}
-		// Ensure env does not override file values.
 		t.Setenv("PROXY_BASE_URL", "")
 		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
 		t.Setenv("SERVER_PORT", "")
@@ -183,6 +184,9 @@ models:
 		}
 		if cfg.Models[0].ID != "file-default" || !cfg.Models[0].Enabled {
 			t.Fatalf("unexpected default model: %+v", cfg.Models[0])
+		}
+		if cfg.Models[0].Adapter != "openai_images" {
+			t.Fatalf("unexpected default adapter: %s", cfg.Models[0].Adapter)
 		}
 		if cfg.Models[1].ID != "file-secondary" || cfg.Models[1].Enabled {
 			t.Fatalf("unexpected secondary model: %+v", cfg.Models[1])
@@ -220,9 +224,8 @@ models:
   - id: file-default
     label: File Default
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
 `)
 		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), config, 0644); err != nil {
 			t.Fatalf("write config.yaml failed: %v", err)
@@ -266,9 +269,8 @@ models:
   - id: only-disabled
     label: Only Disabled
     enabled: false
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
 `)
 		t.Setenv("PROXY_BASE_URL", "")
 		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
@@ -288,15 +290,13 @@ models:
   - id: disabled-default
     label: Disabled Default
     enabled: false
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
   - id: enabled-secondary
     label: Enabled Secondary
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
 `)
 		t.Setenv("PROXY_BASE_URL", "")
 		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
@@ -316,15 +316,13 @@ models:
   - id: dup-id
     label: First
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
   - id: dup-id
     label: Second
     enabled: true
-    allowed_sizes: ["1024x1024"]
-    allowed_aspect_ratios: ["1:1"]
-    default_size: "1024x1024"
+    adapter: openai_images
+    model_type: gpt-image-2
 `)
 		t.Setenv("PROXY_BASE_URL", "")
 		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
@@ -332,6 +330,78 @@ models:
 		_, err := LoadFromEnv()
 		if err == nil {
 			t.Fatalf("expected error for duplicate model ids")
+		}
+	})
+}
+
+func TestLoadFromEnv_missing_adapter_rejected(t *testing.T) {
+	withTempDir(t, func(dir string) {
+		writeConfigYAML(t, dir, `proxy_base_url: https://x.example.com
+proxy_auth_header_value: token
+models:
+  - id: no-adapter
+    label: No Adapter
+    enabled: true
+    model_type: gpt-image-2
+`)
+		t.Setenv("PROXY_BASE_URL", "")
+		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
+
+		_, err := LoadFromEnv()
+		if err == nil {
+			t.Fatalf("expected error when adapter is empty")
+		}
+	})
+}
+
+// A model whose id doesn't match a supported type and has no explicit
+// model_type override must be rejected at config-load time. The schemas
+// for the only two supported types live in code (see schemas.go).
+func TestLoadFromEnv_unsupported_model_type_rejected(t *testing.T) {
+	withTempDir(t, func(dir string) {
+		writeConfigYAML(t, dir, `proxy_base_url: https://x.example.com
+proxy_auth_header_value: token
+models:
+  - id: not-a-real-type
+    label: Mystery
+    enabled: true
+    adapter: openai_images
+`)
+		t.Setenv("PROXY_BASE_URL", "")
+		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
+
+		_, err := LoadFromEnv()
+		if err == nil {
+			t.Fatalf("expected error for unsupported model id with no model_type")
+		}
+	})
+}
+
+// model_type takes precedence over id; if id is unsupported but model_type
+// names a known schema, the model is accepted.
+func TestLoadFromEnv_model_type_overrides_id(t *testing.T) {
+	withTempDir(t, func(dir string) {
+		writeConfigYAML(t, dir, `proxy_base_url: https://x.example.com
+proxy_auth_header_value: token
+models:
+  - id: my-custom-alias
+    label: Custom Alias
+    enabled: true
+    adapter: openai_images
+    model_type: gpt-image-2
+`)
+		t.Setenv("PROXY_BASE_URL", "")
+		t.Setenv("PROXY_AUTH_HEADER_VALUE", "")
+
+		cfg, err := LoadFromEnv()
+		if err != nil {
+			t.Fatalf("expected model_type override to be accepted, got %v", err)
+		}
+		if cfg.Models[0].ID != "my-custom-alias" {
+			t.Fatalf("unexpected model id: %s", cfg.Models[0].ID)
+		}
+		if cfg.Models[0].ModelType != ModelTypeGPTImage2 {
+			t.Fatalf("unexpected model_type: %s", cfg.Models[0].ModelType)
 		}
 	})
 }

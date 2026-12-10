@@ -79,7 +79,7 @@ describe('promptEditor adapter multiline semantics', () => {
     expect(collectionToPlainPrompt(state)).toBe('first line\nsecond line\nthird line');
   });
 
-  it('preserves line breaks when serializing library snippets', () => {
+  it('keeps each prompt as its own fragment so multi-snippet groups round-trip', () => {
     const state: PromptCollectionState = {
       groupOrder: ['group-1'],
       groups: {
@@ -112,7 +112,38 @@ describe('promptEditor adapter multiline semantics', () => {
     const snippets = snippetsFromLibrary(state as any);
     expect(snippets).toHaveLength(1);
     expect(snippets[0]?.content_fragments).toEqual([
-      { type: 'text', text: 'line A\nline B\nline C' },
+      { type: 'text', text: 'line A', id: 'p1' },
+      { type: 'text', text: 'line B\nline C', id: 'p2' },
     ]);
+  });
+
+  it('round-trips a multi-snippet group through library → snippets → library', () => {
+    const original: PromptCollectionState = {
+      groupOrder: ['group-1'],
+      groups: {
+        'group-1': {
+          id: 'group-1',
+          name: 'Group 1',
+          promptIds: ['p1', 'p2', 'p3'],
+          collapsed: false,
+        },
+      },
+      prompts: {
+        p1: { id: 'p1', content: 'first', type: 'text', createdAt: '2026-02-10T00:00:00Z', updatedAt: '2026-02-10T00:00:00Z' },
+        p2: { id: 'p2', content: 'second', type: 'text', createdAt: '2026-02-10T00:00:00Z', updatedAt: '2026-02-10T00:00:00Z' },
+        p3: { id: 'p3', content: 'third', type: 'text', createdAt: '2026-02-10T00:00:00Z', updatedAt: '2026-02-10T00:00:00Z' },
+      },
+      version: 1,
+    };
+
+    const snippets = snippetsFromLibrary(original as any);
+    const reloaded = libraryFromSnippets(snippets) as unknown as PromptCollectionState;
+
+    expect(reloaded.groupOrder).toEqual(['group-1']);
+    expect(reloaded.groups['group-1']?.promptIds.length).toBe(3);
+    const reloadedContents = reloaded.groups['group-1']!.promptIds.map(
+      (pid) => reloaded.prompts[pid]?.content,
+    );
+    expect(reloadedContents).toEqual(['first', 'second', 'third']);
   });
 });

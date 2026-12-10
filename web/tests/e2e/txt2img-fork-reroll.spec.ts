@@ -154,7 +154,12 @@ test('result preview modal opens and closes with ESC', async ({ page }) => {
   await expect(modalMask).toBeHidden();
 });
 
-test('generate request includes size and ratio dimensions', async ({ page }) => {
+test('generate request includes model and params', async ({ page }) => {
+  // Post-refactor: model-specific params are nested under `params` (Record<string, unknown>).
+  // Top-level negative_prompt / cfg_scale / steps / aspect_ratio / image_size were dropped
+  // by the backend rewriter. The FE sends extractDefaults(paramsSchema) for the selected model.
+  // For gpt-image-2 (the default), defaults are: size, quality, background, moderation,
+  // output_format, output_compression, n, user.
   let capturedBody: any = null;
   await page.route('**/api/generate', async (route) => {
     capturedBody = route.request().postDataJSON();
@@ -170,11 +175,6 @@ test('generate request includes size and ratio dimensions', async ({ page }) => 
   await page.goto('/txt2img');
 
   await setPromptViaSdkModal(page, 'a cute cat');
-  await page.locator('#negative-prompt').fill('dog, bird');
-  await page.locator('#cfg-scale').fill('8.5');
-  await page.locator('#steps').fill('30');
-  await page.locator('#image-size').selectOption('2K');
-  await page.locator('#aspect-ratio').selectOption('16:9');
   await page.getByTestId('generate').click();
 
   await expect.poll(() => capturedBody, { timeout: 5000 }).not.toBeNull();
@@ -183,16 +183,21 @@ test('generate request includes size and ratio dimensions', async ({ page }) => 
     // SDK editor serializes prompts with an optional group header (e.g. "##Default\n")
     // before the user text; match containment rather than exact equality.
     prompt: expect.stringContaining('a cute cat'),
-    negative_prompt: 'dog, bird',
-    cfg_scale: 8.5,
-    steps: 30,
-    aspect_ratio: '16:9',
-    // Default model is gpt-image-2 (first enabled in config.yaml); its 2K 16:9 preset is 3584x2048.
-    width: 3584,
-    height: 2048,
-    reference_image_ids: [],
     model: 'gpt-image-2',
+    mode: 'txt2img',
+    reference_image_ids: [],
+    // params is a nested object with gpt-image-2 schema defaults
+    params: expect.objectContaining({
+      size: expect.any(String),
+    }),
   });
+
+  // Ensure old top-level fields are NOT present (backend rejects them)
+  expect(capturedBody).not.toHaveProperty('negative_prompt');
+  expect(capturedBody).not.toHaveProperty('cfg_scale');
+  expect(capturedBody).not.toHaveProperty('steps');
+  expect(capturedBody).not.toHaveProperty('aspect_ratio');
+  expect(capturedBody).not.toHaveProperty('image_size');
 });
 
 test('empty prompt and reroll disabled', async ({ page }) => {

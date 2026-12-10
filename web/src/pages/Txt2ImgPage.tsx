@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, getModels } from '../lib/api';
-import type { ApiError, Image, ModelInfo, Result, PromptFragment, PromptSnippet } from '../lib/api';
+import { api, getModels, fetchParamsSchema } from '../lib/api';
+import type { ApiError, Image, ModelInfo, ParamsSchema, Result, PromptFragment, PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
-import { buildTxt2ImgPayload } from '../lib/generatePayload';
-import { imageSizes, aspectRatios } from '../lib/imagePresets';
-import { ModelSelect } from '../components/ModelSelect';
+import { ModelSelector } from '../components/ModelSelector';
+import { ParamPanel } from '../components/ParamPanel';
+import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { generateButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
@@ -34,13 +34,11 @@ export function Txt2ImgPage() {
   const [prompt, setPrompt] = useState('');
   const [fragments, setFragments] = useState<PromptCollectionState | PromptFragment[]>([]);
   const [baselinePrompt, setBaselinePrompt] = useState('');
-  const [negativePrompt, setNegativePrompt] = useState('');
-  const [cfgScaleText, setCfgScaleText] = useState('');
-  const [stepsText, setStepsText] = useState('');
-  const [aspectRatio, setAspectRatio] = useState('1:1');
-  const [imageSize, setImageSize] = useState('1K');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('');
+  const [paramsSchema, setParamsSchema] = useState<ParamsSchema | null>(null);
+  const [params, setParams] = useState<Record<string, unknown>>({});
+  const [fieldErrors, setFieldErrors] = useState<Array<{ path: string; message: string }>>([]);
   const isDirty = prompt.trim() !== baselinePrompt.trim();
   
   const [rerollCount, setRerollCount] = useState('1');
@@ -67,8 +65,6 @@ export function Txt2ImgPage() {
     setPrompt('');
     setFragments(EMPTY_COLLECTION);
     setBaselinePrompt('');
-    setAspectRatio('1:1');
-    setImageSize('1K');
     setImages([]);
     setResults([]);
   }, []);
@@ -77,8 +73,18 @@ export function Txt2ImgPage() {
 
   useEffect(() => {
     getModels().then((ms) => {
+      const enabled = ms.filter((m) => m.enabled);
       setModels(ms);
-      if (ms.length > 0) setSelectedModel(ms[0].id);
+      const first = enabled[0] ?? ms[0];
+      if (first) {
+        setSelectedModel(first.id);
+        fetchParamsSchema(first.id).then((schema) => {
+          setParamsSchema(schema);
+          setParams(extractDefaults(schema));
+        }).catch(() => {
+          setParamsSchema(null);
+        });
+      }
     }).catch(() => {
       // silently ignore — UI degrades gracefully with empty model list
     });
@@ -86,14 +92,14 @@ export function Txt2ImgPage() {
 
   const handleModelChange = (next: string) => {
     setSelectedModel(next);
-    const picked = models.find((m) => m.id === next);
-    if (!picked) return;
-    if (!picked.allowed_sizes.includes(imageSize)) {
-      setImageSize(picked.default_size);
-    }
-    if (!picked.allowed_aspect_ratios.includes(aspectRatio)) {
-      setAspectRatio(picked.allowed_aspect_ratios[0]);
-    }
+    setFieldErrors([]);
+    fetchParamsSchema(next).then((schema) => {
+      setParamsSchema(schema);
+      setParams(extractDefaults(schema));
+    }).catch(() => {
+      setParamsSchema(null);
+      setParams({});
+    });
   };
 
   const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: any; readOnly?: boolean }) => {
@@ -185,14 +191,10 @@ export function Txt2ImgPage() {
       api.getPromptTree(nid)
         .then(() => api.getNode(nid))
         .then(({ node, images, results }) => {
-          const restoredAspectRatio = node.aspect_ratio ?? '1:1';
-          const restoredImageSize = node.image_size ?? '1K';
           setCurrentNodeId(node.id);
           setPrompt(node.prompt);
           setFragments(node.fragments || []);
           setBaselinePrompt(node.prompt);
-          setAspectRatio(restoredAspectRatio);
-          setImageSize(restoredImageSize);
           setImages(images);
           setResults(results || []);
         })
@@ -259,21 +261,16 @@ export function Txt2ImgPage() {
         if (count > 1) setLoopProgress(p => ({ ...p, current: i + 1 }));
 
         const res = isReroll
-          ? await api.reroll(currentNodeId || '', {
-              aspect_ratio: aspectRatio,
-              image_size: imageSize,
-            })
-          : await api.generate(buildTxt2ImgPayload({
-              parentNodeId: currentNodeId,
+          ? await api.reroll(currentNodeId || '', { model: selectedModel, params })
+          : await api.generate({
+              mode: 'txt2img',
+              parent_node_id: currentNodeId,
               prompt,
-              fragments,
-              negativePrompt,
-              cfgScaleText,
-              stepsText,
-              aspectRatio,
-              imageSize,
+              fragments: Array.isArray(fragments) ? undefined : fragments,
               model: selectedModel,
-            }));
+              params,
+              reference_image_ids: [],
+            });
 
         setImages(res.images);
         setResults(res.results || []);
@@ -292,13 +289,33 @@ export function Txt2ImgPage() {
       }
 
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "系统繁忙，请稍后重试");
+      const apiErr = err as ApiError;
+      // Backend committed the prompt before the upstream call failed — adopt
+      // the saved node so the user keeps their prompt and can retry from it.
+      if (apiErr?.node?.id) {
+        const savedNode = apiErr.node;
+        setCurrentNodeId(savedNode.id);
+        setBaselinePrompt(savedNode.prompt);
+        if (savedNode.fragments) setFragments(savedNode.fragments as unknown as PromptCollectionState);
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('node_id', savedNode.id);
+          return next;
+        }, { replace: true });
+      }
+      if (apiErr?.fields && apiErr.fields.length > 0) {
+        setFieldErrors(apiErr.fields);
+        setError(apiErr.fields[0].message);
+      } else {
+        setFieldErrors([]);
+        setError(err instanceof Error ? err.message : '系统繁忙，请稍后重试');
+      }
     } finally {
       setLoading(false);
       setIsLooping(false);
       setLoopProgress({ current: 0, total: 0 });
     }
-  }, [currentNodeId, prompt, fragments, negativePrompt, cfgScaleText, stepsText, aspectRatio, imageSize, selectedModel, loading, isLooping, rerollCount, setSearchParams]);
+  }, [currentNodeId, prompt, fragments, selectedModel, params, loading, isLooping, rerollCount, setSearchParams]);
 
   const handleStop = () => {
     stopLoopRef.current = true;
@@ -546,9 +563,9 @@ export function Txt2ImgPage() {
 
       <div className="flex-1 flex flex-col min-h-0">
           
-        <div className="shrink-0 p-6 bg-white border-b border-slate-200 shadow-sm z-10 overflow-y-auto max-h-[50vh]">
-             <div className="max-w-6xl mx-auto grid grid-cols-2 gap-8">
-                 <div className="flex flex-col gap-2">
+        <div className="shrink-0 p-6 bg-white border-b border-slate-200 shadow-sm z-10 h-[340px]">
+             <div className="max-w-6xl mx-auto h-full grid grid-cols-2 gap-8">
+                 <div className="flex flex-col gap-2 min-h-0">
                     <div className="flex justify-between items-center">
                         <div className="flex items-center gap-2">
                            <label htmlFor="prompt-input" className="text-xs font-bold uppercase tracking-wider text-slate-500">Prompt</label>
@@ -627,86 +644,28 @@ export function Txt2ImgPage() {
                     </div>
                  </div>
 
-                 <div className="flex flex-col justify-between gap-6">
-                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                        {models.length > 0 && (
-                          <div className="flex flex-col gap-1">
-                            <label htmlFor="model-select" className="text-xs font-semibold text-slate-500">Model</label>
-                            <ModelSelect
-                              value={selectedModel}
-                              onChange={handleModelChange}
-                              models={models}
-                            />
+                 <div className="flex flex-col gap-3 min-h-0">
+                     <div className="flex flex-col gap-3 flex-1 min-h-0 overflow-y-auto pr-4">
+                        <ModelSelector
+                          models={models}
+                          value={selectedModel}
+                          onChange={handleModelChange}
+                          disabled={loading || isLooping}
+                        />
+                        <ParamPanel
+                          schema={paramsSchema}
+                          value={params}
+                          onChange={setParams}
+                          disabled={loading || isLooping}
+                        />
+                        {fieldErrors.length > 0 && (
+                          <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+                            {fieldErrors[0].message}
                           </div>
                         )}
-
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="image-size" className="text-xs font-semibold text-slate-500">Image Size</label>
-                            <select
-                                id="image-size"
-                                className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 shadow-sm"
-                                value={imageSize}
-                                onChange={(e) => setImageSize(e.target.value)}
-                                disabled={loading || isLooping}
-                            >
-                                {(models.find(m => m.id === selectedModel)?.allowed_sizes ?? imageSizes).map(s => <option key={s} value={s}>{s}</option>)}
-                            </select>
-                        </div>
-
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="aspect-ratio" className="text-xs font-semibold text-slate-500">Aspect Ratio</label>
-                            <select
-                                id="aspect-ratio"
-                                className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 shadow-sm"
-                                value={aspectRatio}
-                                onChange={(e) => setAspectRatio(e.target.value)}
-                                disabled={loading || isLooping}
-                            >
-                                {(models.find(m => m.id === selectedModel)?.allowed_aspect_ratios ?? aspectRatios).map(r => <option key={r} value={r}>{r}</option>)}
-                            </select>
-                        </div>
-
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="cfg-scale" className="text-xs font-semibold text-slate-500">CFG Scale</label>
-                            <input 
-                                type="number" 
-                                id="cfg-scale" 
-                                className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none placeholder-slate-400 text-slate-900 shadow-sm"
-                                placeholder="7.0"
-                                value={cfgScaleText}
-                                onChange={(e) => setCfgScaleText(e.target.value)}
-                                disabled={loading || isLooping}
-                            />
-                        </div>
-
-                        <div className="flex flex-col gap-1">
-                            <label htmlFor="steps" className="text-xs font-semibold text-slate-500">Steps</label>
-                            <input 
-                                type="number" 
-                                id="steps" 
-                                className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none placeholder-slate-400 text-slate-900 shadow-sm"
-                                placeholder="20"
-                                value={stepsText}
-                                onChange={(e) => setStepsText(e.target.value)}
-                                disabled={loading || isLooping}
-                            />
-                        </div>
-                        
-                        <div className="col-span-full flex flex-col gap-1">
-                            <label htmlFor="negative-prompt" className="text-xs font-semibold text-slate-500">Negative Prompt</label>
-                            <input 
-                                type="text" 
-                                id="negative-prompt" 
-                                className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none placeholder-slate-400 text-slate-900 shadow-sm"
-                                placeholder="Items to remove..."
-                                value={negativePrompt}
-                                onChange={(e) => setNegativePrompt(e.target.value)}
-                                disabled={loading || isLooping}
-                            />
-                        </div>
                      </div>
 
-                      <div className="flex flex-col gap-2">
+                      <div className="shrink-0 flex flex-col gap-2">
                         <div className="flex flex-row gap-3">
                             <div className="flex-1 flex gap-2">
                                 {isLooping ? (

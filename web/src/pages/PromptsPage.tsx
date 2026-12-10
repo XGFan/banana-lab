@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { 
-  ReactFlow, 
-  Background, 
-  Controls, 
-  useNodesState, 
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  useNodesState,
   useEdgesState,
   type Edge,
   type Node,
@@ -12,9 +12,10 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import { api, type PromptNode as APINode, type PromptMode } from '../lib/api';
+import { api, getModels, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
 import { PromptNode, type AppNode } from '../components/prompt-tree/PromptNode';
 import { GraphControls } from '../components/prompt-tree/Controls';
+import { GenerateWithModelModal } from '../components/prompt-tree/GenerateWithModelModal';
 
 const NODE_WIDTH = 280; // w-64 (256) + margin
 const LAYER_HEIGHT = 200;
@@ -86,6 +87,12 @@ function PromptsPageContent() {
   
   const [selectedNodeId, setSelectedNodeId] = useState<string | undefined>();
   const [allApiNodes, setAllApiNodes] = useState<APINode[]>([]);
+  const [selectedNodeResults, setSelectedNodeResults] = useState<Result[]>([]);
+  const [allModels, setAllModels] = useState<ModelInfo[]>([]);
+
+  // Generate-with-model modal state
+  const [generateModalNodeId, setGenerateModalNodeId] = useState<string | undefined>();
+  const generateModalNode = allApiNodes.find((n) => n.id === generateModalNodeId);
 
   // Actions
   const handleRename = async () => {
@@ -156,6 +163,40 @@ function PromptsPageContent() {
     }
   };
 
+  const handleRerollGroup = useCallback(async (nodeId: string, modelId: string, latestParams: Record<string, unknown>) => {
+    try {
+      await api.reroll(nodeId, { model: modelId, params: latestParams });
+      // Refresh results for this node if it's selected
+      if (nodeId === selectedNodeId) {
+        api.getNode(nodeId).then(({ results }) => {
+          setSelectedNodeResults(results ?? []);
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.error('Reroll failed', err);
+      alert('Reroll failed');
+    }
+  }, [selectedNodeId]);
+
+  const handleGenerateWithModelSubmit = useCallback(async (modelId: string, params: Record<string, unknown>) => {
+    if (!generateModalNode) return;
+    await api.generate({
+      mode: generateModalNode.mode,
+      parent_node_id: generateModalNode.id,
+      prompt: generateModalNode.prompt,
+      fragments: Array.isArray(generateModalNode.fragments) ? undefined : generateModalNode.fragments,
+      model: modelId,
+      params,
+      reference_image_ids: [],
+    });
+    // Refresh results if this node is selected
+    if (generateModalNode.id === selectedNodeId) {
+      api.getNode(generateModalNode.id).then(({ results }) => {
+        setSelectedNodeResults(results ?? []);
+      }).catch(() => {});
+    }
+  }, [generateModalNode, selectedNodeId]);
+
   const fetchGraph = useCallback(async () => {
     setLoading(true);
     try {
@@ -195,6 +236,11 @@ function PromptsPageContent() {
       setLoading(false);
     }
   }, [modeFilter]);
+
+  // Load models for label lookup
+  useEffect(() => {
+    getModels().catch(() => []).then((ms) => setAllModels(ms));
+  }, []);
 
   // Initial load
   useEffect(() => {
@@ -250,13 +296,18 @@ function PromptsPageContent() {
         
         // Flatten to React Flow nodes
         const traverse = (n: TreeLayoutNode) => {
+          const isSelected = n.id === selectedNodeId;
           flowNodes.push({
             id: n.id,
             type: 'promptNode',
             position: { x: n.x, y: n.y },
-            data: { 
+            data: {
               node: n.raw,
-              isSelected: n.id === selectedNodeId,
+              isSelected,
+              results: isSelected ? selectedNodeResults : undefined,
+              models: isSelected ? allModels : undefined,
+              onRerollGroup: handleRerollGroup,
+              onGenerateWithModel: setGenerateModalNodeId,
             },
           });
           
@@ -280,22 +331,39 @@ function PromptsPageContent() {
     setNodes(flowNodes);
     setEdges(flowEdges);
 
-  }, [allApiNodes, modeFilter, showArchived, selectedNodeId, setNodes, setEdges]);
+  }, [allApiNodes, modeFilter, showArchived, selectedNodeId, selectedNodeResults, allModels, handleRerollGroup, setNodes, setEdges]);
 
-  // Selection handler
+  // Selection handler — also fetch results for model-grouped display
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     setSelectedNodeId(node.id);
+    setSelectedNodeResults([]);
+    api.getNode(node.id).then(({ results }) => {
+      setSelectedNodeResults(results ?? []);
+    }).catch(() => {
+      // silently degrade — results are optional display
+    });
   }, []);
 
   const onPaneClick = useCallback(() => {
     setSelectedNodeId(undefined);
+    setSelectedNodeResults([]);
   }, []);
 
   const selectedNode = allApiNodes.find(n => n.id === selectedNodeId);
 
   return (
     <div className="h-full w-full relative bg-slate-50">
-      <GraphControls 
+      {generateModalNode && (
+        <GenerateWithModelModal
+          nodeId={generateModalNode.id}
+          nodeMode={generateModalNode.mode}
+          nodePrompt={generateModalNode.prompt}
+          onSubmit={handleGenerateWithModelSubmit}
+          onClose={() => setGenerateModalNodeId(undefined)}
+        />
+      )}
+
+      <GraphControls
         mode={modeFilter} 
         setMode={setModeFilter}
         showArchived={showArchived}

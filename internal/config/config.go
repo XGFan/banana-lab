@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -12,13 +13,15 @@ import (
 )
 
 // Model describes a single image-generation model registered in config.yaml.
+// The JSON Schema for parameters is NOT carried here — it lives in code,
+// keyed by model type (see schemas.go). The type is resolved as
+// ModelType (preferred) or ID (fallback).
 type Model struct {
-	ID                  string   `yaml:"id"`
-	Label               string   `yaml:"label"`
-	Enabled             bool     `yaml:"enabled"`
-	AllowedSizes        []string `yaml:"allowed_sizes"`
-	AllowedAspectRatios []string `yaml:"allowed_aspect_ratios"`
-	DefaultSize         string   `yaml:"default_size"`
+	ID        string `yaml:"id"`
+	Label     string `yaml:"label"`
+	Enabled   bool   `yaml:"enabled"`
+	Adapter   string `yaml:"adapter"`
+	ModelType string `yaml:"model_type"`
 }
 
 // Config holds runtime configuration loaded from environment variables and config.yaml.
@@ -44,7 +47,7 @@ func LoadFromEnv() (Config, error) {
 		ProxyAuthHeaderName: "Authorization",
 		MaxConcurrent:       1,
 		LibraryPageSize:     20,
-		GenerateTimeout:     120 * time.Second,
+		GenerateTimeout:     300 * time.Second,
 	}
 
 	if fileCfg, ok, err := loadFromFile("config.yaml"); err != nil {
@@ -145,7 +148,7 @@ func applyConfig(dst *Config, src Config) {
 	if strings.TrimSpace(src.ProxyAuthHeaderValue) != "" {
 		dst.ProxyAuthHeaderValue = src.ProxyAuthHeaderValue
 	}
-	if src.Models != nil && len(src.Models) > 0 {
+	if len(src.Models) > 0 {
 		dst.Models = append([]Model(nil), src.Models...)
 	}
 	if src.GenerateTimeout != 0 {
@@ -157,15 +160,6 @@ func applyConfig(dst *Config, src Config) {
 	if src.LibraryPageSize != 0 {
 		dst.LibraryPageSize = src.LibraryPageSize
 	}
-}
-
-func requiredEnv(key string) (string, error) {
-	value, ok := os.LookupEnv(key)
-	if !ok || strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("缺少环境变量 %s", key)
-	}
-
-	return value, nil
 }
 
 func requiredValue(key string, current string) (string, error) {
@@ -230,6 +224,7 @@ func validateModels(models []Model) error {
 	if !models[0].Enabled {
 		return fmt.Errorf("配置 models[0] (%s) 必须 enabled=true (默认模型必须可用)", models[0].ID)
 	}
+	supported := SupportedModelTypes()
 	seen := make(map[string]struct{}, len(models))
 	for i, m := range models {
 		id := strings.TrimSpace(m.ID)
@@ -240,6 +235,19 @@ func validateModels(models []Model) error {
 			return fmt.Errorf("配置 models 中存在重复 id: %s", id)
 		}
 		seen[id] = struct{}{}
+		if strings.TrimSpace(m.Adapter) == "" {
+			return fmt.Errorf("配置 models[%d] (%s).adapter 不能为空", i, id)
+		}
+		// Resolution priority: model_type (explicit) > id (fallback).
+		// The effective type must map to a known JSON schema in code.
+		effectiveType := ResolveModelType(m)
+		if _, ok := schemasByType[effectiveType]; !ok {
+			sort.Strings(supported)
+			return fmt.Errorf(
+				"配置 models[%d] (%s) 的 model_type/id %q 不受支持; 支持的 model_type: %s",
+				i, id, effectiveType, strings.Join(supported, ", "),
+			)
+		}
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"banana-lab/internal/config"
 	"banana-lab/internal/model"
 	"banana-lab/internal/service"
+	"banana-lab/internal/service/adapter"
 	"banana-lab/internal/storage"
 )
 
@@ -58,12 +59,17 @@ func main() {
 	libraryHandler := &api.LibraryHandler{DB: db}
 
 	store := storage.Storage{Root: storageRoot}
-	proxy := &service.ProxyClient{
-		BaseURL:         cfg.ProxyBaseURL,
-		AuthHeaderName:  cfg.ProxyAuthHeaderName,
-		AuthHeaderValue: cfg.ProxyAuthHeaderValue,
-		HTTP:            &http.Client{Timeout: cfg.GenerateTimeout},
+	adapterEntries := make([]adapter.Entry, 0, len(cfg.Models))
+	for _, m := range cfg.Models {
+		adapterEntries = append(adapterEntries, adapter.Entry{ModelID: m.ID, Adapter: m.Adapter})
 	}
+	proxy := service.NewProxyClient(
+		cfg.ProxyBaseURL,
+		cfg.ProxyAuthHeaderName,
+		cfg.ProxyAuthHeaderValue,
+		&http.Client{Timeout: cfg.GenerateTimeout},
+		adapterEntries,
+	)
 	limiter := service.NewConcurrencyLimiter(cfg.MaxConcurrent)
 	genSvc := &service.GenerateService{
 		DB:      db,
@@ -100,6 +106,7 @@ func main() {
 	apiGroup.GET("/archive", archiveHandler.List)
 	apiGroup.GET("/library", libraryHandler.List)
 	apiGroup.GET("/models", modelsHandler.List)
+	apiGroup.GET("/models/:id/params_schema", modelsHandler.ParamsSchema)
 	apiGroup.POST("/upload", (&api.UploadHandler{DB: db, Storage: store}).Handle)
 	apiGroup.POST("/generate", generateHandler.Handle)
 

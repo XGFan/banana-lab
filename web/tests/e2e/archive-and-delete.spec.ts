@@ -77,8 +77,7 @@ async function generateNode(
       parent_node_id: input.parentNodeId,
       prompt: input.prompt,
       model: 'gpt-image-2',
-      width: 1024,
-      height: 1024,
+      params: { size: '1024x1024' },
       reference_image_ids: input.referenceImageIds ?? [],
     },
   });
@@ -278,11 +277,11 @@ test('task-9: txt2img 结果作为 img2img 输入时 asset 解耦', async ({ pag
   expect(img2imgNodeId).toBeTruthy();
 
   const img2imgNode = await getNode(request, img2imgNodeId!);
-  const refId = img2imgNode.node.reference_image_ids?.[0];
+  const img2imgResult = img2imgNode.results?.[0];
+  const refId = img2imgResult?.reference_image_ids?.[0];
   expect(refId).toBeTruthy();
   expect(refId).not.toBe(sourceAssetId);
 
-  const img2imgResult = img2imgNode.results?.[0];
   if (img2imgResult) {
     expect(img2imgResult.source_asset_id).toBe(sourceAssetId);
     expect(img2imgResult.asset_id).not.toBe(sourceAssetId);
@@ -293,7 +292,7 @@ test('task-9: txt2img 结果作为 img2img 输入时 asset 解耦', async ({ pag
     sourceNodeId,
     sourceAssetId,
     img2imgNodeId,
-    img2imgReferenceImageIds: img2imgNode.node.reference_image_ids,
+    img2imgReferenceImageIds: img2imgResult?.reference_image_ids,
     img2imgResult,
   });
 });

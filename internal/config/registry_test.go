@@ -1,24 +1,39 @@
 package config
 
-import "testing"
+import (
+	"testing"
+)
 
-func sampleRegistry() Registry {
+// Model schemas now live in code (see schemas.go) and resolve via type
+// (model_type ?? id). Tests use the real supported ids so the embedded
+// schemas apply.
+
+func sampleRegistry() *Registry {
 	return NewRegistry([]Model{
 		{
-			ID:                  "gemini-3-pro-image",
-			Label:               "Gemini 3 Pro Image",
-			Enabled:             false,
-			AllowedSizes:        []string{"1024x1024"},
-			AllowedAspectRatios: []string{"1:1"},
-			DefaultSize:         "1024x1024",
+			ID:      "gpt-image-2",
+			Label:   "GPT Image 2",
+			Enabled: true,
+			Adapter: "openai_images",
 		},
 		{
-			ID:                  "gpt-image-2",
-			Label:               "GPT Image 2",
-			Enabled:             true,
-			AllowedSizes:        []string{"1024x1024", "1536x1024"},
-			AllowedAspectRatios: []string{"1:1", "3:2"},
-			DefaultSize:         "1024x1024",
+			ID:      "gemini-3-pro-image",
+			Label:   "Gemini 3 Pro Image",
+			Enabled: false,
+			Adapter: "gemini_chat_completions",
+		},
+	})
+}
+
+// enabledFirstRegistry mirrors sampleRegistry but places gpt-image-2 first so
+// Default() resolves to an enabled model.
+func enabledFirstRegistry() *Registry {
+	return NewRegistry([]Model{
+		{
+			ID:      "gpt-image-2",
+			Label:   "GPT Image 2",
+			Enabled: true,
+			Adapter: "openai_images",
 		},
 	})
 }
@@ -46,7 +61,6 @@ func TestRegistry_Lookup_found_disabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// Disabled models must still report ok=true so legacy node reads resolve.
 	if !ok {
 		t.Fatalf("expected ok=true for disabled-but-registered model")
 	}
@@ -84,70 +98,105 @@ func TestRegistry_EnabledList(t *testing.T) {
 }
 
 func TestRegistry_Default(t *testing.T) {
-	r := sampleRegistry()
+	r := enabledFirstRegistry()
 	d := r.Default()
-	if d.ID != "gemini-3-pro-image" {
+	if d.ID != "gpt-image-2" {
 		t.Fatalf("expected default to be first registry entry, got %s", d.ID)
 	}
 }
 
-func TestRegistry_IsValid_happy(t *testing.T) {
+func TestRegistry_ValidateParams_happy(t *testing.T) {
 	r := sampleRegistry()
-	code, ok := r.IsValid("gpt-image-2", "1024x1024", "1:1")
-	if !ok || code != "" {
-		t.Fatalf("expected ok=true, code=\"\"; got ok=%v code=%q", ok, code)
+	code, fields, err := r.ValidateParams("gpt-image-2", map[string]any{"size": "1024x1024", "quality": "high"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != "" {
+		t.Fatalf("expected code=\"\" got %q fields=%v", code, fields)
 	}
 }
 
-func TestRegistry_IsValid_unknown_model(t *testing.T) {
+func TestRegistry_ValidateParams_emptyParamsAllowed(t *testing.T) {
 	r := sampleRegistry()
-	code, ok := r.IsValid("unknown-model", "1024x1024", "1:1")
-	if ok {
-		t.Fatalf("expected ok=false for unknown model")
+	code, _, err := r.ValidateParams("gpt-image-2", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-	if code != "invalid" {
-		t.Fatalf("expected code=invalid, got %q", code)
+	if code != "" {
+		t.Fatalf("expected empty params to be accepted, got code=%q", code)
 	}
 }
 
-func TestRegistry_IsValid_disabled_model(t *testing.T) {
+func TestRegistry_ValidateParams_unknown_model(t *testing.T) {
 	r := sampleRegistry()
-	code, ok := r.IsValid("gemini-3-pro-image", "1024x1024", "1:1")
-	if ok {
-		t.Fatalf("expected ok=false for disabled model")
+	code, _, err := r.ValidateParams("unknown-model", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != "unknown_model" {
+		t.Fatalf("expected code=unknown_model, got %q", code)
+	}
+}
+
+func TestRegistry_ValidateParams_disabled_model(t *testing.T) {
+	r := sampleRegistry()
+	code, _, err := r.ValidateParams("gemini-3-pro-image", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if code != "model_disabled" {
 		t.Fatalf("expected code=model_disabled, got %q", code)
 	}
 }
 
-func TestRegistry_IsValid_bad_size(t *testing.T) {
+func TestRegistry_ValidateParams_bad_enum(t *testing.T) {
 	r := sampleRegistry()
-	code, ok := r.IsValid("gpt-image-2", "9999x9999", "1:1")
-	if ok {
-		t.Fatalf("expected ok=false for bad size")
+	code, fields, err := r.ValidateParams("gpt-image-2", map[string]any{"size": "9999x9999"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != "invalid" {
+		t.Fatalf("expected code=invalid, got %q", code)
+	}
+	if len(fields) == 0 {
+		t.Fatalf("expected field errors, got none")
+	}
+}
+
+func TestRegistry_ValidateParams_unknownField_rejected(t *testing.T) {
+	r := sampleRegistry()
+	code, _, err := r.ValidateParams("gpt-image-2", map[string]any{"banana": "yellow"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if code != "invalid" {
 		t.Fatalf("expected code=invalid, got %q", code)
 	}
 }
 
-func TestRegistry_IsValid_bad_ratio(t *testing.T) {
+func TestRegistry_ParamsSchemaJSON(t *testing.T) {
 	r := sampleRegistry()
-	code, ok := r.IsValid("gpt-image-2", "1024x1024", "16:9")
-	if ok {
-		t.Fatalf("expected ok=false for bad ratio")
+	body, found, enabled := r.ParamsSchemaJSON("gpt-image-2")
+	if !found || !enabled {
+		t.Fatalf("expected found+enabled, got found=%v enabled=%v", found, enabled)
 	}
-	if code != "invalid" {
-		t.Fatalf("expected code=invalid, got %q", code)
+	if len(body) == 0 {
+		t.Fatalf("expected non-empty body")
 	}
-}
 
-func TestRegistry_IsValid_empty_size_and_ratio_skipped(t *testing.T) {
-	// Empty size / ratio should be treated as "not provided" and accepted.
-	r := sampleRegistry()
-	code, ok := r.IsValid("gpt-image-2", "", "")
-	if !ok || code != "" {
-		t.Fatalf("expected ok=true when size/ratio omitted; got ok=%v code=%q", ok, code)
+	body, found, enabled = r.ParamsSchemaJSON("gemini-3-pro-image")
+	if !found {
+		t.Fatalf("expected found=true for disabled model")
+	}
+	if enabled {
+		t.Fatalf("expected enabled=false for disabled model")
+	}
+	if len(body) != 0 {
+		t.Fatalf("expected empty body for disabled model")
+	}
+
+	_, found, _ = r.ParamsSchemaJSON("does-not-exist")
+	if found {
+		t.Fatalf("expected found=false for unknown model")
 	}
 }

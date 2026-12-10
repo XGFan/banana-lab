@@ -21,6 +21,7 @@ vi.mock('../../lib/api', () => ({
     upload: vi.fn(),
   },
   getModels: vi.fn().mockResolvedValue([]),
+  fetchParamsSchema: vi.fn().mockResolvedValue({ type: 'object', properties: {} }),
   imageUrl: (img: any) => img?.file_path || '',
 }));
 
@@ -199,7 +200,7 @@ describe('Img2ImgPage SDK Integration', () => {
           expect.arrayContaining([
             expect.objectContaining({
               name: 'New Snippet',
-              content_fragments: [{ type: 'text', text: 'snippet content' }],
+              content_fragments: [expect.objectContaining({ type: 'text', text: 'snippet content' })],
             }),
           ]),
         );

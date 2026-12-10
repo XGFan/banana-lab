@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "aspect_ratio": {
+      "type": "string",
+      "enum": ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
+      "default": "1:1",
+      "title": "Aspect Ratio"
+    },
+    "image_size": {
+      "type": "string",
+      "enum": ["1K", "2K", "4K"],
+      "default": "1K",
+      "title": "Image Size"
+    },
+    "thinking_level": {
+      "type": "string",
+      "enum": ["Low", "Medium", "High"],
+      "default": "Medium",
+      "title": "Thinking Level"
+    },
+    "include_thoughts": {
+      "type": "boolean",
+      "default": false,
+      "title": "Include Thoughts"
+    },
+    "response_modalities": {
+      "type": "string",
+      "enum": ["IMAGE", "TEXT_AND_IMAGE"],
+      "default": "IMAGE",
+      "title": "Response Modalities"
+    }
+  }
+}
