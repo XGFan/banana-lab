@@ -3,6 +3,7 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,11 +28,15 @@ type openaiImagesRequest struct {
 	N                 int    `json:"n,omitempty"`
 	Size              string `json:"size,omitempty"`
 	Quality           string `json:"quality,omitempty"`
+	Complexity        string `json:"complexity,omitempty"`
 	Background        string `json:"background,omitempty"`
 	Moderation        string `json:"moderation,omitempty"`
 	OutputFormat      string `json:"output_format,omitempty"`
 	OutputCompression *int   `json:"output_compression,omitempty"`
+	FrameCount        *int   `json:"frame_count,omitempty"`
+	FrameDurationMs   *int   `json:"frame_duration_ms,omitempty"`
 	User              string `json:"user,omitempty"`
+	SafetyIdentifier  string `json:"safety_identifier,omitempty"`
 }
 
 type openaiImagesResponse struct {
@@ -66,6 +71,9 @@ func (a *OpenAIImagesAdapter) Generate(ctx context.Context, in Input) ([]ProxyIm
 		if v, ok := stringParam(in.Params, "quality"); ok {
 			payload.Quality = v
 		}
+		if v, ok := stringParam(in.Params, "complexity"); ok {
+			payload.Complexity = v
+		}
 		if v, ok := stringParam(in.Params, "background"); ok {
 			payload.Background = v
 		}
@@ -79,16 +87,28 @@ func (a *OpenAIImagesAdapter) Generate(ctx context.Context, in Input) ([]ProxyIm
 			copyV := v
 			payload.OutputCompression = &copyV
 		}
-		// output_compression only applies to lossy formats (jpeg, webp); upstream
-		// rejects it for png with a misleading "tool_choice" error.
-		if strings.EqualFold(payload.OutputFormat, "png") {
+		// output_compression only applies to jpeg and webp; upstream rejects it
+		// otherwise (for png with a misleading "tool_choice" error).
+		if format := strings.ToLower(payload.OutputFormat); format != "jpeg" && format != "webp" {
 			payload.OutputCompression = nil
+		}
+		// Frame settings only apply to animated GIF output.
+		if strings.EqualFold(payload.OutputFormat, "gif") {
+			if v, ok := intParam(in.Params, "frame_count"); ok {
+				payload.FrameCount = &v
+			}
+			if v, ok := intParam(in.Params, "frame_duration_ms"); ok {
+				payload.FrameDurationMs = &v
+			}
 		}
 		if v, ok := intParam(in.Params, "n"); ok {
 			payload.N = v
 		}
 		if v, ok := stringParam(in.Params, "user"); ok {
 			payload.User = v
+		}
+		if v, ok := stringParam(in.Params, "safety_identifier"); ok {
+			payload.SafetyIdentifier = v
 		}
 	}
 
@@ -178,39 +198,26 @@ func (a *OpenAIImagesAdapter) edits(ctx context.Context, payload openaiImagesReq
 	if err := writer.WriteField("n", strconv.Itoa(n)); err != nil {
 		return nil, fmt.Errorf("write n field: %w", err)
 	}
-	if payload.Size != "" {
-		if err := writer.WriteField("size", payload.Size); err != nil {
-			return nil, fmt.Errorf("write size field: %w", err)
-		}
+	// frame_count / frame_duration_ms are left out: the proxy (CLIProxyAPI)
+	// re-encodes edit forms as JSON and would pass them on as strings, so GIF
+	// edits use the upstream defaults (9 frames, 200 ms).
+	optionalFields := []struct{ name, value string }{
+		{"size", payload.Size},
+		{"quality", payload.Quality},
+		{"complexity", payload.Complexity},
+		{"background", payload.Background},
+		{"moderation", payload.Moderation},
+		{"output_format", payload.OutputFormat},
+		{"output_compression", optionalInt(payload.OutputCompression)},
+		{"user", payload.User},
+		{"safety_identifier", payload.SafetyIdentifier},
 	}
-	if payload.Quality != "" {
-		if err := writer.WriteField("quality", payload.Quality); err != nil {
-			return nil, fmt.Errorf("write quality field: %w", err)
+	for _, field := range optionalFields {
+		if field.value == "" {
+			continue
 		}
-	}
-	if payload.Background != "" {
-		if err := writer.WriteField("background", payload.Background); err != nil {
-			return nil, fmt.Errorf("write background field: %w", err)
-		}
-	}
-	if payload.Moderation != "" {
-		if err := writer.WriteField("moderation", payload.Moderation); err != nil {
-			return nil, fmt.Errorf("write moderation field: %w", err)
-		}
-	}
-	if payload.OutputFormat != "" {
-		if err := writer.WriteField("output_format", payload.OutputFormat); err != nil {
-			return nil, fmt.Errorf("write output_format field: %w", err)
-		}
-	}
-	if payload.OutputCompression != nil {
-		if err := writer.WriteField("output_compression", strconv.Itoa(*payload.OutputCompression)); err != nil {
-			return nil, fmt.Errorf("write output_compression field: %w", err)
-		}
-	}
-	if payload.User != "" {
-		if err := writer.WriteField("user", payload.User); err != nil {
-			return nil, fmt.Errorf("write user field: %w", err)
+		if err := writer.WriteField(field.name, field.value); err != nil {
+			return nil, fmt.Errorf("write %s field: %w", field.name, err)
 		}
 	}
 	if err := writer.Close(); err != nil {
@@ -241,13 +248,38 @@ func parseOpenAIImagesResponse(data []byte) ([]ProxyImage, error) {
 			continue
 		}
 		if b64 := strings.TrimSpace(datum.B64JSON); b64 != "" {
-			result = append(result, ProxyImage{URL: "data:image/png;base64," + b64})
+			result = append(result, ProxyImage{URL: "data:" + sniffBase64ImageMIME(b64) + ";base64," + b64})
 		}
 	}
 	if len(result) == 0 {
 		return nil, errors.New("openai images response contains no images")
 	}
 	return result, nil
+}
+
+// sniffBase64ImageMIME reads the image type from the leading bytes of base64
+// data: b64_json carries no MIME, and GPT Image returns png, jpeg, webp or gif
+// depending on output_format. Falls back to image/png.
+func sniffBase64ImageMIME(b64 string) string {
+	prefix := b64
+	if len(prefix) > 64 {
+		prefix = prefix[:64]
+	}
+	head, err := base64.StdEncoding.DecodeString(prefix)
+	if err != nil {
+		return "image/png"
+	}
+	if mime := http.DetectContentType(head); strings.HasPrefix(mime, "image/") {
+		return mime
+	}
+	return "image/png"
+}
+
+func optionalInt(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
 }
 
 // extFromMime is adapter-internal and mirrors the service helper so the
@@ -331,28 +363,4 @@ func intParam(params map[string]any, key string) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func stringSliceParam(params map[string]any, key string) ([]string, bool) {
-	raw, ok := params[key]
-	if !ok {
-		return nil, false
-	}
-	list, ok := raw.([]any)
-	if !ok {
-		// JSON arrays sometimes decode as []string directly.
-		if strs, strsOK := raw.([]string); strsOK {
-			return strs, true
-		}
-		return nil, false
-	}
-	out := make([]string, 0, len(list))
-	for _, item := range list {
-		s, sok := item.(string)
-		if !sok {
-			return nil, false
-		}
-		out = append(out, s)
-	}
-	return out, true
 }

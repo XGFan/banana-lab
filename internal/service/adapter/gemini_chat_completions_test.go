@@ -63,25 +63,99 @@ func TestGemini_sendsImageConfigAndThinkingConfig(t *testing.T) {
 	if ic["image_size"] != "2K" {
 		t.Fatalf("image_size: want 2K, got %v", ic["image_size"])
 	}
-	tc, ok := captured["thinking_config"].(map[string]any)
+	gen, ok := captured["generationConfig"].(map[string]any)
 	if !ok {
-		t.Fatalf("thinking_config missing, body=%v", captured)
+		t.Fatalf("generationConfig missing, body=%v", captured)
 	}
-	if tc["thinking_level"] != "High" {
-		t.Fatalf("thinking_level: got %v", tc["thinking_level"])
+	tc, ok := gen["thinkingConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("generationConfig.thinkingConfig missing, body=%v", captured)
 	}
-	if tc["include_thoughts"] != true {
-		t.Fatalf("include_thoughts: got %v", tc["include_thoughts"])
+	if tc["thinkingLevel"] != "high" {
+		t.Fatalf("thinkingLevel: want lowercase high, got %v", tc["thinkingLevel"])
 	}
-	modalities, ok := captured["response_modalities"].([]any)
-	if !ok || len(modalities) != 2 {
-		t.Fatalf("response_modalities: want [TEXT,IMAGE], got %v", captured["response_modalities"])
+	if tc["includeThoughts"] != true {
+		t.Fatalf("includeThoughts: got %v", tc["includeThoughts"])
 	}
-	if modalities[0] != "TEXT" || modalities[1] != "IMAGE" {
-		t.Fatalf("response_modalities content: %v", modalities)
+	modalities, ok := captured["modalities"].([]any)
+	if !ok || len(modalities) != 2 || modalities[0] != "image" || modalities[1] != "text" {
+		t.Fatalf("modalities: want [image text], got %v", captured["modalities"])
+	}
+	// The proxy ignores these top-level fields; they must not be sent.
+	for _, key := range []string{"thinking_config", "response_modalities", "tools"} {
+		if _, present := captured[key]; present {
+			t.Fatalf("%s must not be sent, body=%v", key, captured)
+		}
 	}
 	if len(imgs) != 1 || imgs[0].URL != "https://example.com/g.png" {
 		t.Fatalf("unexpected images: %#v", imgs)
+	}
+}
+
+func captureGeminiBody(t *testing.T, params map[string]any) map[string]any {
+	t.Helper()
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &captured)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"images":[{"image_url":{"url":"https://example.com/g.png"}}]}}]}`))
+	}))
+	defer server.Close()
+
+	a := &GeminiChatCompletionsAdapter{ModelID: "gemini-nano-banana-3", Transport: &Transport{BaseURL: server.URL}}
+	if _, err := a.Generate(context.Background(), Input{Prompt: "a cat", Params: params}); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	return captured
+}
+
+func TestGemini_sendsNanoBanana3Options(t *testing.T) {
+	captured := captureGeminiBody(t, map[string]any{
+		"aspect_ratio":   "1:8",
+		"image_size":     "8K",
+		"thinking_level": "minimal",
+		"background":     "transparent",
+		"google_search":  true,
+	})
+	ic, _ := captured["image_config"].(map[string]any)
+	if ic["aspect_ratio"] != "1:8" || ic["image_size"] != "8K" {
+		t.Fatalf("image_config: got %v", captured["image_config"])
+	}
+	gen, _ := captured["generationConfig"].(map[string]any)
+	native, _ := gen["imageConfig"].(map[string]any)
+	if native["background"] != "transparent" {
+		t.Fatalf("generationConfig.imageConfig.background: got %v", gen["imageConfig"])
+	}
+	tc, _ := gen["thinkingConfig"].(map[string]any)
+	if tc["thinkingLevel"] != "minimal" {
+		t.Fatalf("thinkingLevel: got %v", gen["thinkingConfig"])
+	}
+	if _, present := tc["includeThoughts"]; present {
+		t.Fatalf("includeThoughts must be omitted unless enabled, got %v", tc)
+	}
+	tools, _ := captured["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("tools: want one google_search tool, got %v", captured["tools"])
+	}
+	if tool, _ := tools[0].(map[string]any); tool["google_search"] == nil {
+		t.Fatalf("tools[0]: want google_search, got %v", tools[0])
+	}
+}
+
+func TestGemini_imageOnlyModalitiesAndNoOptionalBlocks(t *testing.T) {
+	captured := captureGeminiBody(t, map[string]any{
+		"response_modalities": "IMAGE",
+		"google_search":       false,
+	})
+	modalities, _ := captured["modalities"].([]any)
+	if len(modalities) != 1 || modalities[0] != "image" {
+		t.Fatalf("modalities: want [image], got %v", captured["modalities"])
+	}
+	for _, key := range []string{"generationConfig", "tools", "image_config"} {
+		if _, present := captured[key]; present {
+			t.Fatalf("%s must be omitted when unset, body=%v", key, captured)
+		}
 	}
 }
 

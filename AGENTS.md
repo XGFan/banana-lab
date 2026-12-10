@@ -53,9 +53,10 @@ PROXY_BASE_URL=http://127.0.0.1:18081 PROXY_AUTH_HEADER_VALUE=mock go test ./...
 - 配置优先级：环境变量 > `config.yaml` > 代码默认值。`MODEL_ID` 环境变量已弃用、不再读取。
 - 多模型链路（新增模型需同时覆盖以下几处）：
   - `config.yaml` 的 `models:` 数组是唯一的模型注册表，首个条目为默认模型且必须 `enabled`。每项须声明 `adapter`（`openai_images` | `gemini_chat_completions`），并经 `model_type`（缺省取 `id`）对应到 `internal/config/schemas/` 中内嵌的 JSON Schema（draft-07），对应不上则启动失败。
-  - 参数 schema 由后端持有，经 `GET /api/models/:id/params_schema` 下发；前端 `ParamPanel` 按 schema 自绘表单（未使用 rjsf）。
+  - 参数 schema 由后端持有，经 `GET /api/models/:id/params_schema` 下发；前端 `ParamPanel` 按 schema 自绘表单（未使用 rjsf）。字段可声明 `"x-visible-when": {"output_format": ["gif"]}`：条件不满足时前端隐藏该字段并从提交的 `params` 中剔除；跨字段的硬约束用 draft-07 `allOf`/`if`/`then` 写在 schema 里。
   - `POST /api/generate` 与 reroll 用 `Registry.ValidateParams` 按 schema 校验 `params`，错误码区分 `unknown_model` / `model_disabled` / `invalid`（附字段错误）。已禁用的模型仍可 `Lookup`，以便解析历史结果的 `model_id`。
   - `ProxyClient.Generate` 按模型 ID 从 `internal/service/adapter` 取适配器：`openai_images` 无源图走 `/images/generations`（JSON），有源图走 `/images/edits`（multipart）；`gemini_chat_completions` 走 `/chat/completions`，参考图以 data URL 内联。`cmd/mock-llm` 模拟这三个端点。
+  - 上游代理是 CLIProxyAPI：Gemini 的宽高比/尺寸放顶层 `image_config`，输出模态用 `modalities`，思考等级、背景等原生字段放 `generationConfig`（较新版本的代理把它并入 Gemini 请求，思考等级会被校正到该模型支持的档位），联网搜索用 `tools: [{"google_search": {}}]`；代理会忽略顶层 `thinking_config` 与 `response_modalities`。
 - 数据模型：`PromptNode` 只承载 prompt、fragments、mode、标题与树的父指针；模型、参数与参考图记在 `Result` 上（`model_id`、`params` JSON、`reference_image_ids`），同一节点可挂多个模型的结果。每次 generate 都新建节点（`parent_node_id` 指向的父节点 mode 必须一致）；reroll 的模型缺省取节点最近一个 active 结果的模型，参数为该模型最近一次参数叠加请求中的覆盖项。`Result.status` 为 `active`/`archived`/`deleted`，`source_asset_id`/`source_domain` 记录 img2img / reroll 来源。`Asset.domain` 为 `txt2img`/`img2img`，`Asset.origin` 为 `generated`/`uploaded`。
 - SQLite：`model.Open` 强制 WAL 与 `max_open_conns=1`；`Migrate` 只做 AutoMigrate，不迁移数据。`EnsureLegacySchemaGuard` 遇到旧 `sessions`/`nodes` 表，或 `prompt_nodes` 残留已移除的列（`model_id`、`image_size` 等）时拒绝启动；设置 `BANANA_FORCE_RESET_DB=1` 会删表重建。
 - 生成并发由 `ConcurrencyLimiter` 控制（`MAX_CONCURRENT`，默认 1），超限返回 429 `busy`；上游失败但节点已落库时返回 502 `upstream` 并附带 `node`。

@@ -1,4 +1,5 @@
 import type { ParamsSchema } from '../lib/api';
+import { isFieldVisible, normalizeParams } from './paramPanelUtils';
 
 // Hand-rolled param renderer that handles the schema shapes produced by the backend:
 // enum → <select>, string → <input type="text">, integer → <input type="number">,
@@ -30,6 +31,8 @@ export const FIELD_INPUT_CLASS =
 
 const FIELD_LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500';
 
+const FIELD_HINT_CLASS = 'text-[11px] text-slate-400';
+
 export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, disabled }: ParamPanelProps) {
   if (!schema) {
     return (
@@ -45,7 +48,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
   }
 
   const properties = (schema.properties ?? {}) as Record<string, SchemaProperty>;
-  const keys = Object.keys(properties);
+  const keys = Object.keys(properties).filter((key) => isFieldVisible(schema, key, value));
 
   if (keys.length === 0) {
     return (
@@ -56,7 +59,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
   }
 
   const handleChange = (key: string, rawValue: unknown) => {
-    onChange({ ...value, [key]: rawValue });
+    onChange(normalizeParams(schema, { ...value, [key]: rawValue }));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -77,6 +80,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
         const current = key in value ? value[key] : prop.default;
         const inputId = `param-${key}`;
         const colClass = fullWidth(prop) ? 'col-span-2' : 'col-span-1';
+        const hint = prop.description ? <p className={FIELD_HINT_CLASS}>{prop.description}</p> : null;
 
         if (prop.enum && prop.enum.length > 0) {
           return (
@@ -97,6 +101,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
                   </option>
                 ))}
               </select>
+              {hint}
             </div>
           );
         }
@@ -112,7 +117,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
                 onChange={(e) => handleChange(key, e.target.checked)}
                 disabled={disabled}
               />
-              <label htmlFor={inputId} className="text-sm text-slate-700">
+              <label htmlFor={inputId} className="text-sm text-slate-700" title={prop.description}>
                 {label}
               </label>
             </div>
@@ -143,6 +148,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
                 }}
                 disabled={disabled}
               />
+              {hint}
             </div>
           );
         }
@@ -161,6 +167,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
               onChange={(e) => handleChange(key, e.target.value)}
               disabled={disabled}
             />
+            {hint}
           </div>
         );
       })}

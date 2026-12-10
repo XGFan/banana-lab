@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -234,7 +233,7 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 				ReferenceImageIDs: model.StringSlice(referenceImageIDs),
 				Status:            model.ResultStatusActive,
 				SourceAssetID:     sourceAssetID,
-				SourceDomain:     sourceDomain,
+				SourceDomain:      sourceDomain,
 			}
 			if err := tx.Create(&result).Error; err != nil {
 				return err
@@ -609,7 +608,10 @@ func copyReferenceAssetsForImg2Img(db *gorm.DB, store storage.Storage, mode, nod
 			if mime == "" {
 				mime = "application/octet-stream"
 			}
-			sourceImageDataURL = fmt.Sprintf("data:%s;base64,%s", mime, base64.StdEncoding.EncodeToString(source.data))
+			sourceImageDataURL, err = upstreamImageDataURL(mime, source.data)
+			if err != nil {
+				return nil, nil, "", nil, nil, err
+			}
 			sourceAssetID = source.sourceAssetID
 			sourceDomain = source.sourceDomain
 		}
@@ -696,8 +698,7 @@ func buildSourceAssetDataURLFromAsset(store storage.Storage, asset model.Asset) 
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
-	encoded := base64.StdEncoding.EncodeToString(data)
-	return fmt.Sprintf("data:%s;base64,%s", mime, encoded), nil
+	return upstreamImageDataURL(mime, data)
 }
 
 func buildSourceImageDataURL(store storage.Storage, image model.Image) (string, error) {
@@ -713,8 +714,7 @@ func buildSourceImageDataURL(store storage.Storage, image model.Image) (string, 
 	if mime == "" {
 		mime = "application/octet-stream"
 	}
-	encoded := base64.StdEncoding.EncodeToString(data)
-	return fmt.Sprintf("data:%s;base64,%s", mime, encoded), nil
+	return upstreamImageDataURL(mime, data)
 }
 
 func firstNonEmpty(values []string) string {
@@ -757,7 +757,7 @@ func fetchProxyImage(ctx context.Context, url string, client *http.Client) (stri
 		return "", nil, fmt.Errorf("image download status %d", resp.StatusCode)
 	}
 
-	data, err := readAllWithLimit(resp.Body, 20*1024*1024)
+	data, err := readAllWithLimit(resp.Body, 256*1024*1024) // 8K output can exceed 100MiB
 	if err != nil {
 		return "", nil, err
 	}

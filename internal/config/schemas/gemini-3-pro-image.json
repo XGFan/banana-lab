@@ -17,8 +17,8 @@
     },
     "thinking_level": {
       "type": "string",
-      "enum": ["Low", "Medium", "High"],
-      "default": "Medium",
+      "enum": ["Low", "High"],
+      "default": "High",
       "title": "Thinking Level"
     },
     "include_thoughts": {

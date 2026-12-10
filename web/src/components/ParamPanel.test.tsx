@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ParamPanel } from './ParamPanel';
-import { extractDefaults } from './paramPanelUtils';
+import { extractDefaults, normalizeParams } from './paramPanelUtils';
 import type { ParamsSchema } from '../lib/api';
 
 const qualitySchema: ParamsSchema = {
@@ -121,5 +121,73 @@ describe('ParamPanel', () => {
     render(<ParamPanel schema={qualitySchema} value={{}} onChange={vi.fn()} />);
     // quality select should show the schema default 'auto'
     expect(screen.getByLabelText('Quality')).toHaveValue('auto');
+  });
+});
+
+const formatSchema: ParamsSchema = {
+  type: 'object',
+  properties: {
+    output_format: { type: 'string', enum: ['png', 'jpeg', 'gif'], default: 'png', title: 'Output Format' },
+    output_compression: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 100,
+      default: 100,
+      title: 'Output Compression',
+      'x-visible-when': { output_format: ['jpeg'] },
+    },
+    frame_count: { type: 'integer', default: 9, title: 'Frame Count', 'x-visible-when': { output_format: ['gif'] } },
+    background: {
+      type: 'string',
+      enum: ['auto', 'transparent'],
+      default: 'auto',
+      title: 'Background',
+      description: 'Transparent requires PNG or WebP output.',
+    },
+  },
+};
+
+describe('conditional params (x-visible-when)', () => {
+  it('extractDefaults leaves out fields hidden by the default values', () => {
+    expect(extractDefaults(formatSchema)).toEqual({ output_format: 'png', background: 'auto' });
+  });
+
+  it('normalizeParams keeps visible values and drops hidden ones', () => {
+    expect(normalizeParams(formatSchema, { output_format: 'gif', frame_count: 4, output_compression: 50 })).toEqual({
+      output_format: 'gif',
+      frame_count: 4,
+      background: 'auto',
+    });
+  });
+
+  it('hides fields until their condition holds', () => {
+    const { rerender } = render(<ParamPanel schema={formatSchema} value={{ output_format: 'png' }} onChange={vi.fn()} />);
+    expect(screen.queryByLabelText(/output compression/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/frame count/i)).not.toBeInTheDocument();
+
+    rerender(<ParamPanel schema={formatSchema} value={{ output_format: 'gif' }} onChange={vi.fn()} />);
+    expect(screen.getByLabelText(/frame count/i)).toHaveValue(9);
+    expect(screen.queryByLabelText(/output compression/i)).not.toBeInTheDocument();
+  });
+
+  it('drops params that become hidden when another field changes', () => {
+    const onChange = vi.fn();
+    render(
+      <ParamPanel schema={formatSchema} value={{ output_format: 'jpeg', output_compression: 80 }} onChange={onChange} />,
+    );
+    fireEvent.change(screen.getByLabelText(/output format/i), { target: { value: 'png' } });
+    expect(onChange).toHaveBeenCalledWith({ output_format: 'png', background: 'auto' });
+  });
+
+  it('fills the default of a field that becomes visible', () => {
+    const onChange = vi.fn();
+    render(<ParamPanel schema={formatSchema} value={{ output_format: 'png', background: 'auto' }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText(/output format/i), { target: { value: 'gif' } });
+    expect(onChange).toHaveBeenCalledWith({ output_format: 'gif', background: 'auto', frame_count: 9 });
+  });
+
+  it('renders the property description as a hint', () => {
+    render(<ParamPanel schema={formatSchema} value={{}} onChange={vi.fn()} />);
+    expect(screen.getByText('Transparent requires PNG or WebP output.')).toBeInTheDocument();
   });
 });

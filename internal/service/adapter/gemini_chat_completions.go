@@ -11,19 +11,23 @@ import (
 )
 
 // GeminiChatCompletionsAdapter targets the OpenAI-compat chat/completions
-// endpoint with Gemini 3 Pro Image extensions (image_config, thinking_config).
+// endpoint for Gemini image models. Aspect ratio and size go in the
+// OpenRouter-style image_config; options with no OpenAI-style equivalent go in
+// a native generationConfig, which the proxy (CLIProxyAPI) copies verbatim into
+// the Gemini request. The proxy ignores top-level thinking_config and
+// response_modalities, so those are not sent.
 type GeminiChatCompletionsAdapter struct {
 	ModelID   string
 	Transport *Transport
 }
 
 type geminiChatRequest struct {
-	Model              string               `json:"model"`
-	Messages           []geminiChatMessage  `json:"messages"`
-	Modalities         []string             `json:"modalities,omitempty"`
-	ResponseModalities []string             `json:"response_modalities,omitempty"`
-	ImageConfig        *geminiImageConfig   `json:"image_config,omitempty"`
-	ThinkingConfig     *geminiThinkingConfig `json:"thinking_config,omitempty"`
+	Model            string                  `json:"model"`
+	Messages         []geminiChatMessage     `json:"messages"`
+	Modalities       []string                `json:"modalities,omitempty"`
+	ImageConfig      *geminiImageConfig      `json:"image_config,omitempty"`
+	GenerationConfig *geminiGenerationConfig `json:"generationConfig,omitempty"`
+	Tools            []map[string]any        `json:"tools,omitempty"`
 }
 
 type geminiChatMessage struct {
@@ -32,8 +36,8 @@ type geminiChatMessage struct {
 }
 
 type geminiChatPart struct {
-	Type     string         `json:"type"`
-	Text     string         `json:"text,omitempty"`
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
 	ImageURL *geminiImageURL `json:"image_url,omitempty"`
 }
 
@@ -46,9 +50,18 @@ type geminiImageConfig struct {
 	ImageSize   string `json:"image_size,omitempty"`
 }
 
-type geminiThinkingConfig struct {
-	ThinkingLevel   string `json:"thinking_level,omitempty"`
-	IncludeThoughts bool   `json:"include_thoughts,omitempty"`
+type geminiGenerationConfig struct {
+	ImageConfig    *geminiNativeImageConfig    `json:"imageConfig,omitempty"`
+	ThinkingConfig *geminiNativeThinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+type geminiNativeImageConfig struct {
+	Background string `json:"background,omitempty"`
+}
+
+type geminiNativeThinkingConfig struct {
+	ThinkingLevel   string `json:"thinkingLevel,omitempty"`
+	IncludeThoughts bool   `json:"includeThoughts,omitempty"`
 }
 
 type geminiChatResponse struct {
@@ -106,24 +119,32 @@ func (a *GeminiChatCompletionsAdapter) Generate(ctx context.Context, in Input) (
 			payload.ImageConfig = imgCfg
 		}
 
-		thinkCfg := &geminiThinkingConfig{}
-		hasThinkCfg := false
+		// IMAGE asks for image-only output; anything else keeps text alongside.
+		if v, ok := stringParam(in.Params, "response_modalities"); ok && strings.EqualFold(v, "IMAGE") {
+			payload.Modalities = []string{"image"}
+		}
+
+		genCfg := &geminiGenerationConfig{}
+		if v, ok := stringParam(in.Params, "background"); ok {
+			genCfg.ImageConfig = &geminiNativeImageConfig{Background: v}
+		}
+		thinkCfg := geminiNativeThinkingConfig{}
 		if v, ok := stringParam(in.Params, "thinking_level"); ok {
-			thinkCfg.ThinkingLevel = v
-			hasThinkCfg = true
+			// Gemini expects lowercase levels; the gemini-3-pro-image schema uses "Low"/"High".
+			thinkCfg.ThinkingLevel = strings.ToLower(v)
 		}
 		if v, ok := boolParam(in.Params, "include_thoughts"); ok {
 			thinkCfg.IncludeThoughts = v
-			hasThinkCfg = true
 		}
-		if hasThinkCfg {
-			payload.ThinkingConfig = thinkCfg
+		if thinkCfg != (geminiNativeThinkingConfig{}) {
+			genCfg.ThinkingConfig = &thinkCfg
+		}
+		if genCfg.ImageConfig != nil || genCfg.ThinkingConfig != nil {
+			payload.GenerationConfig = genCfg
 		}
 
-		if v, ok := stringParam(in.Params, "response_modalities"); ok {
-			payload.ResponseModalities = responseModalitiesFromLabel(v)
-		} else if list, ok := stringSliceParam(in.Params, "response_modalities"); ok {
-			payload.ResponseModalities = list
+		if v, ok := boolParam(in.Params, "google_search"); ok && v {
+			payload.Tools = []map[string]any{{"google_search": map[string]any{}}}
 		}
 	}
 
@@ -138,17 +159,6 @@ func (a *GeminiChatCompletionsAdapter) Generate(ctx context.Context, in Input) (
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return a.Transport.Do(req, parseGeminiChatResponse)
-}
-
-func responseModalitiesFromLabel(label string) []string {
-	switch strings.ToUpper(strings.TrimSpace(label)) {
-	case "TEXT_AND_IMAGE":
-		return []string{"TEXT", "IMAGE"}
-	case "IMAGE":
-		return []string{"IMAGE"}
-	default:
-		return nil
-	}
 }
 
 func parseGeminiChatResponse(data []byte) ([]ProxyImage, error) {

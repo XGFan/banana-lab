@@ -17,17 +17,53 @@ var schemaGPTImage2 []byte
 //go:embed schemas/gemini-3-pro-image.json
 var schemaGemini3ProImage []byte
 
+//go:embed schemas/gpt-image-2.5.json
+var schemaGPTImage25 []byte
+
+//go:embed schemas/gpt-image-2.6.json
+var schemaGPTImage26 []byte
+
+//go:embed schemas/gemini-nano-banana-3.json
+var schemaGeminiNanoBanana3 []byte
+
+//go:embed schemas/gemini-nano-banana-2.1.json
+var schemaGeminiNanoBanana21 []byte
+
+//go:embed schemas/gemini-3.1-flash-image.json
+var schemaGemini31FlashImage []byte
+
+//go:embed schemas/gemini-3.1-flash-lite-image.json
+var schemaGemini31FlashLiteImage []byte
+
 // Supported model types. A model in config.yaml resolves to one of these via
 // model_type (preferred) or model_id (fallback). Anything else is rejected at
 // config-load time.
+// The sunburst/flare variants of one GPT Image generation accept the same
+// parameters, so each pair shares a schema body.
 const (
-	ModelTypeGPTImage2       = "gpt-image-2"
-	ModelTypeGemini3ProImage = "gemini-3-pro-image"
+	ModelTypeGPTImage2              = "gpt-image-2"
+	ModelTypeGPTImage25Sunburst     = "gpt-image-2.5-sunburst"
+	ModelTypeGPTImage25Flare        = "gpt-image-2.5-flare"
+	ModelTypeGPTImage26Sunburst     = "gpt-image-2.6-sunburst"
+	ModelTypeGPTImage26Flare        = "gpt-image-2.6-flare"
+	ModelTypeGemini3ProImage        = "gemini-3-pro-image"
+	ModelTypeGeminiNanoBanana3      = "gemini-nano-banana-3"
+	ModelTypeGeminiNanoBanana21     = "gemini-nano-banana-2.1"
+	ModelTypeGemini31FlashImage     = "gemini-3.1-flash-image"
+	ModelTypeGemini31FlashLiteImage = "gemini-3.1-flash-lite-image"
 )
 
 var schemasByType = map[string]json.RawMessage{
-	ModelTypeGPTImage2:       json.RawMessage(schemaGPTImage2),
-	ModelTypeGemini3ProImage: json.RawMessage(schemaGemini3ProImage),
+	ModelTypeGPTImage2:              json.RawMessage(schemaGPTImage2),
+	ModelTypeGPTImage25Sunburst:     json.RawMessage(schemaGPTImage25),
+	ModelTypeGPTImage25Flare:        json.RawMessage(schemaGPTImage25),
+	ModelTypeGPTImage26Sunburst:     json.RawMessage(schemaGPTImage26),
+	ModelTypeGPTImage26Flare:        json.RawMessage(schemaGPTImage26),
+	ModelTypeGemini3ProImage:        json.RawMessage(schemaGemini3ProImage),
+	ModelTypeGeminiNanoBanana3:      json.RawMessage(schemaGeminiNanoBanana3),
+	ModelTypeGeminiNanoBanana21:     json.RawMessage(schemaGeminiNanoBanana21),
+	ModelTypeGemini31FlashImage:     json.RawMessage(schemaGemini31FlashImage),
+	ModelTypeGemini31FlashLiteImage: json.RawMessage(schemaGemini31FlashLiteImage),
 }
 
 // SupportedModelTypes returns the recognized model_type values in stable order.

@@ -45,7 +45,8 @@ type Transport struct {
 }
 
 // Do executes the given request and parses the response body using the supplied
-// parser. The response body is size-limited to 20MiB.
+// parser. The response body is size-limited to 256MiB (an 8K image inlined as
+// base64 can exceed 100MiB).
 func (t *Transport) Do(req *http.Request, parse func([]byte) ([]ProxyImage, error)) ([]ProxyImage, error) {
 	if t == nil {
 		return nil, errors.New("transport is nil")
@@ -67,7 +68,7 @@ func (t *Transport) Do(req *http.Request, parse func([]byte) ([]ProxyImage, erro
 	}
 	defer resp.Body.Close()
 
-	body, err := readBodyLimited(resp, 20*1024*1024)
+	body, err := readBodyLimited(resp, 256*1024*1024)
 	if err != nil {
 		return nil, fmt.Errorf("read proxy response: %w", err)
 	}
