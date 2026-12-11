@@ -9,6 +9,13 @@ interface ImagePreviewModalProps {
 
 export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
+  // Reset the size when a different image is shown, during render rather than in an effect,
+  // so a parent re-render (new inline onClose) no longer wipes the loaded size.
+  const [prevImage, setPrevImage] = useState(image);
+  if (image !== prevImage) {
+    setPrevImage(image);
+    setImageDimensions(null);
+  }
 
   const formatSize = (dimensions: { width: number; height: number } | null): string => {
     if (!dimensions) return '--';
@@ -41,7 +48,6 @@ export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
 
   useEffect(() => {
     if (image) {
-      setImageDimensions(null);
       document.body.style.overflow = 'hidden';
       const handleEsc = (e: KeyboardEvent) => {
         if (e.key === 'Escape') onClose();
