@@ -89,8 +89,9 @@ test('文生图结果删除失败：原因显示在结果卡片上', async ({ pa
 
   const card = page.getByTestId('result-grid').locator('div.group').filter({ has: page.getByTestId(`result-delete-button-${resultId}`) });
   const error = card.getByRole('alert');
-  await expect(error).toContainText('Failed to delete result');
-  await expect(error).toContainText('internal');
+  // 只给一句短原因，不带「API Error: 500 …」这类接口原文
+  await expect(error).toHaveText('Failed to delete result: server error');
+  await expect(error).not.toContainText('API Error');
   expect(await activeResultIds(request, created.node.id)).toContain(resultId);
 });
 
@@ -105,8 +106,7 @@ test('删除节点失败：原因显示在删除节点弹窗里，弹窗保持�
   await page.getByTestId('delete-mode-a').click();
 
   const error = page.getByTestId('delete-node-error');
-  await expect(error).toContainText('Failed to delete prompt node');
-  await expect(error).toContainText('internal');
+  await expect(error).toHaveText('Failed to delete prompt node: server error');
   await expect(page.getByTestId('delete-mode-a')).toBeVisible();
   expect((await request.get(`${apiBase}/api/nodes/${created.node.id}`)).status()).toBe(200);
 });

@@ -6,7 +6,8 @@ import type { ModelSelector } from '../ModelSelector';
 import type { ParamPanel } from '../ParamPanel';
 import type { ParamsSchema } from '../../lib/api';
 
-vi.mock('../../lib/api', () => ({
+vi.mock('../../lib/api', async (importOriginal) => ({
+  errorReason: (await importOriginal<typeof import('../../lib/api')>()).errorReason,
   getModels: vi.fn().mockResolvedValue([
     { id: 'gpt-image-2', label: 'GPT Image 2', adapter: 'openai_images', enabled: true },
   ]),
@@ -136,7 +137,7 @@ describe('GenerateWithModelModal', () => {
   });
 
   it('shows error message when onSubmit rejects', async () => {
-    defaultProps.onSubmit = vi.fn().mockRejectedValue(new Error('Server error'));
+    defaultProps.onSubmit = vi.fn().mockRejectedValue(Object.assign(new Error('服务器出错'), { status: 500, code: 'internal' }));
 
     render(<GenerateWithModelModal {...defaultProps} />);
 
@@ -145,7 +146,7 @@ describe('GenerateWithModelModal', () => {
     fireEvent.click(screen.getByTestId('generate-with-model-submit'));
 
     await waitFor(() => {
-      expect(screen.getByText('Server error')).toBeInTheDocument();
+      expect(screen.getByText('Failed to generate: server error')).toBeInTheDocument();
     });
     // Modal stays open
     expect(screen.getByTestId('generate-with-model-modal-overlay')).toBeInTheDocument();

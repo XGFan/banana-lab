@@ -12,7 +12,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import { api, getModels, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
+import { api, errorReason, getModels, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
 import { PromptNode, type AppNode } from '../components/prompt-tree/PromptNode';
 import { GraphControls, type ArchivedNoticeView } from '../components/prompt-tree/Controls';
 import { GenerateWithModelModal } from '../components/prompt-tree/GenerateWithModelModal';
@@ -155,7 +155,7 @@ function PromptsPageContent() {
       return true;
     } catch (err) {
       console.error(err);
-      setNodeError({ nodeId, message: `重命名失败：${err instanceof Error ? err.message : String(err)}` });
+      setNodeError({ nodeId, message: `重命名失败：${errorReason(err)}` });
       return false;
     } finally {
       renameInFlightRef.current = false;
@@ -174,7 +174,7 @@ function PromptsPageContent() {
       setAllApiNodes(prev => prev.map(n => n.id === selectedNodeId ? { ...n, pinned: !node.pinned } : n));
     } catch (err) {
       console.error(err);
-      setActionError(`${node.pinned ? '取消置顶' : '置顶'}失败：${err instanceof Error ? err.message : String(err)}`);
+      setActionError(`${node.pinned ? '取消置顶' : '置顶'}失败：${errorReason(err)}`);
     }
   };
 
@@ -203,7 +203,7 @@ function PromptsPageContent() {
       }
     } catch (err) {
       console.error(err);
-      setActionError(`${isArchived ? '取消归档' : '归档'}失败：${err instanceof Error ? err.message : String(err)}`);
+      setActionError(`${isArchived ? '取消归档' : '归档'}失败：${errorReason(err)}`);
     }
   };
 
@@ -220,7 +220,7 @@ function PromptsPageContent() {
       setArchivedNotices((prev) => prev.filter((n) => n.nodeId !== nodeId));
     } catch (err) {
       console.error(err);
-      updateNotice(nodeId, { status: 'error', message: `撤销失败：${err instanceof Error ? err.message : String(err)}` });
+      updateNotice(nodeId, { status: 'error', message: `撤销失败：${errorReason(err)}` });
     }
   };
 
@@ -236,7 +236,7 @@ function PromptsPageContent() {
       setSelectedNodeId(undefined);
     } catch (err) {
       console.error(err);
-      setActionError(`删除失败：${err instanceof Error ? err.message : String(err)}`);
+      setActionError(`删除失败：${errorReason(err)}`);
     }
   };
 
@@ -253,7 +253,7 @@ function PromptsPageContent() {
       }
     } catch (err) {
       console.error('Reroll failed', err);
-      setNodeError({ nodeId, message: `Reroll 失败：${err instanceof Error ? err.message : String(err)}` });
+      setNodeError({ nodeId, message: `Reroll 失败：${errorReason(err)}` });
     }
   }, [selectedNodeId]);
 

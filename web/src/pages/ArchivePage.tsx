@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { api, type ArchiveResponse } from '../lib/api';
+import { api, errorReason, type ArchiveResponse } from '../lib/api';
 import { primaryButtonClass } from '../lib/buttonStyles';
 import { FIELD_INPUT_CLASS } from '../components/ParamPanel';
 
@@ -24,7 +24,7 @@ export function ArchivePage() {
       });
       setData(result);
     } catch (err) {
-      setError((err as Error).message);
+      setError(`加载失败：${errorReason(err)}`);
     } finally {
       setLoading(false);
     }

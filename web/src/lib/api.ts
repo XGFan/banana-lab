@@ -162,7 +162,12 @@ export interface UpdatePromptSnippetRequest {
 
 export interface ApiError extends Error {
   status?: number;
+  // The backend's `error` code, e.g. 'internal', 'busy'.
   code?: string;
+  // The backend's `message`; shown only when the code has no phrase in ERROR_REASONS.
+  serverMessage?: string;
+  // fetch itself failed (offline, connection refused).
+  network?: boolean;
   fields?: Array<{ path: string; message: string }>;
   // Populated when the backend persisted the prompt node before failing
   // (e.g., upstream image generation failed); the caller should navigate
@@ -184,6 +189,47 @@ export interface ArchiveResponse {
   img2img: ArchiveItem[];
 }
 
+type ErrorLang = 'zh' | 'en';
+
+// Short reasons for the backend's error codes, shown as 「<动作>失败：<原因>」 or "Failed to <action>: <reason>".
+const ERROR_REASONS: Record<ErrorLang, Record<string, string>> = {
+  zh: {
+    internal: '服务器出错',
+    not_found: '不存在',
+    invalid: '请求无效',
+    busy: '正忙，请稍后再试',
+    upstream: '上游生成失败',
+    unknown_model: '模型不存在',
+    model_disabled: '模型已停用',
+    model_required: '未选择模型',
+  },
+  en: {
+    internal: 'server error',
+    not_found: 'not found',
+    invalid: 'invalid request',
+    busy: 'busy, try again later',
+    upstream: 'upstream service error',
+    unknown_model: 'unknown model',
+    model_disabled: 'model disabled',
+    model_required: 'no model selected',
+  },
+};
+const NETWORK_REASON: Record<ErrorLang, string> = { zh: '网络连接失败', en: 'network connection failed' };
+const UNKNOWN_REASON: Record<ErrorLang, string> = { zh: '未知错误', en: 'unknown error' };
+
+// One readable reason for a failed request, in the page's language. A known error code wins over the
+// backend's message, which for those codes is diagnostic text (e.g. the upstream error for 'upstream').
+// Errors that did not come from apiFetch read as unknown, so their raw text never reaches the page.
+export function errorReason(err: unknown, lang: ErrorLang = 'zh'): string {
+  if (!(err instanceof Error)) return UNKNOWN_REASON[lang];
+  const apiError = err as ApiError;
+  if (apiError.network) return NETWORK_REASON[lang];
+  if (apiError.code && Object.hasOwn(ERROR_REASONS[lang], apiError.code)) return ERROR_REASONS[lang][apiError.code];
+  if (apiError.serverMessage) return apiError.serverMessage;
+  if (apiError.status) return lang === 'zh' ? `请求失败（${apiError.status}）` : `request failed (${apiError.status})`;
+  return UNKNOWN_REASON[lang];
+}
+
 async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
 
@@ -191,40 +237,42 @@ async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(input, {
-    ...init,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(input, {
+      ...init,
+      headers,
+    });
+  } catch (cause) {
+    const networkError = new Error(NETWORK_REASON.zh, { cause }) as ApiError;
+    networkError.network = true;
+    throw networkError;
+  }
 
   if (!response.ok) {
-    let errorMessage = `API Error: ${response.status} ${response.statusText}`;
-    let code: string | undefined;
-    let fields: Array<{ path: string; message: string }> | undefined;
-    let node: PromptNode<PromptFragment[]> | undefined;
+    // Keeps status, code, fields and node for the caller's logic; the message is a readable reason.
+    const apiError = new Error() as ApiError;
+    apiError.status = response.status;
     try {
       const errorData = await response.json();
       if (errorData && typeof errorData === 'object') {
         if ('error' in errorData && typeof errorData.error === 'string') {
-          code = errorData.error;
-          errorMessage = `${errorMessage} - ${errorData.error}`;
-        } else if ('message' in errorData && errorData.message) {
-          errorMessage = `${errorMessage} - ${errorData.message}`;
+          apiError.code = errorData.error;
+        }
+        if ('message' in errorData && typeof errorData.message === 'string' && errorData.message) {
+          apiError.serverMessage = errorData.message;
         }
         if ('fields' in errorData && Array.isArray(errorData.fields)) {
-          fields = errorData.fields as Array<{ path: string; message: string }>;
+          apiError.fields = errorData.fields as Array<{ path: string; message: string }>;
         }
         if ('node' in errorData && errorData.node && typeof errorData.node === 'object') {
-          node = errorData.node as PromptNode<PromptFragment[]>;
+          apiError.node = errorData.node as PromptNode<PromptFragment[]>;
         }
       }
     } catch {
-      // intentionally ignored
+      // The body is not JSON; the status code is all there is.
     }
-    const apiError = new Error(errorMessage) as ApiError;
-    apiError.status = response.status;
-    apiError.code = code;
-    apiError.fields = fields;
-    apiError.node = node;
+    apiError.message = errorReason(apiError);
     throw apiError;
   }
 

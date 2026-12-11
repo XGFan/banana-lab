@@ -333,9 +333,8 @@ test.describe('Sidebar', () => {
     await page.getByTestId('sidebar-undo-archive').click();
 
     const notice = page.getByTestId('sidebar-archived-notice');
-    await expect(notice).toContainText('归档失败');
-    await expect(notice).toContainText('internal');
-    await expect(notice).not.toContainText('撤销失败');
+    // 只说动作与原因，不带接口原文
+    await expect(notice.getByRole('alert')).toHaveText('归档失败：服务器出错');
     expect(patches).toEqual([{ archived: true }]);
     await expect(item).toBeVisible();
 

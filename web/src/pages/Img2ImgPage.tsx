@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, getModels, fetchParamsSchema, type ApiError, type Image, type ModelInfo, type ParamsSchema, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
+import { api, errorReason, getModels, fetchParamsSchema, type ApiError, type Image, type ModelInfo, type ParamsSchema, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
 import { LibraryModal, type Filters } from '../components/LibraryModal';
 import { ModelSelector } from '../components/ModelSelector';
@@ -358,12 +358,7 @@ export function Img2ImgPage() {
         setError(apiErr.fields[0].message);
       } else {
         setFieldErrors([]);
-        const message = err instanceof Error ? err.message : '';
-        if (message.includes('busy')) {
-          setError('系统繁忙');
-        } else {
-          setError('生成失败');
-        }
+        setError(`Failed to generate: ${errorReason(err, 'en')}`);
       }
     } finally {
       setIsGenerating(false);
@@ -378,7 +373,7 @@ export function Img2ImgPage() {
     } catch (err) {
       setResultDeleteError({
         resultId,
-        message: `Failed to delete result: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Failed to delete result: ${errorReason(err, 'en')}`,
       });
     } finally {
       setDeletingResultIds(prev => prev.filter(id => id !== resultId));
@@ -399,7 +394,7 @@ export function Img2ImgPage() {
       });
       clearSelectedNode();
     } catch (err) {
-      setDeleteNodeError(`Failed to delete prompt node: ${err instanceof Error ? err.message : String(err)}`);
+      setDeleteNodeError(`Failed to delete prompt node: ${errorReason(err, 'en')}`);
     }
   };
 

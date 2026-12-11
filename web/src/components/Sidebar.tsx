@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, type PromptMode, type PromptNode } from '../lib/api';
+import { api, errorReason, type PromptMode, type PromptNode } from '../lib/api';
 import { SidebarItem } from './sidebar/SidebarItem';
 import { secondaryButtonClass, smallQuietButtonClass } from '../lib/buttonStyles';
 
@@ -256,7 +256,7 @@ export function Sidebar() {
       await request;
     } catch (error) {
       console.error('Archive failed', error);
-      const message = `归档失败：${error instanceof Error ? error.message : String(error)}`;
+      const message = `归档失败：${errorReason(error)}`;
       // The reloaded list brings the item back, right below its notice.
       setArchivedNotices((prev) => {
         const notice = prev.find((n) => n.node.id === id);
@@ -297,7 +297,7 @@ export function Sidebar() {
       setArchivedNotices((prev) => prev.filter((n) => n.node.id !== id));
     } catch (error) {
       console.error('Undo archive failed', error);
-      const message = `撤销失败：${error instanceof Error ? error.message : String(error)}`;
+      const message = `撤销失败：${errorReason(error)}`;
       setArchivedNotices((prev) => updateNotice(prev, id, { status: 'error', message }));
     }
   }, []);

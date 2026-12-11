@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, getModels, fetchParamsSchema } from '../api'
+import { api, errorReason, getModels, fetchParamsSchema } from '../api'
 
 describe('prompt snippet api client', () => {
   afterEach(() => {
@@ -152,6 +152,76 @@ describe('apiFetch error with fields', () => {
       code: 'invalid',
       fields: [{ path: 'params.quality', message: 'must be one of: auto, low, medium, high' }],
     })
+  })
+})
+
+describe('apiFetch error reasons', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const rejectionOf = async (promise: Promise<unknown>) => {
+    try {
+      await promise
+    } catch (err) {
+      return err as Error
+    }
+    throw new Error('expected the request to fail')
+  }
+
+  const jsonResponse = (body: unknown, status: number) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+  it('maps a known error code to a short reason and keeps status and code for logic', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'internal' }, 500))
+
+    const err = await rejectionOf(api.deleteResult('r1'))
+
+    expect(err).toMatchObject({ status: 500, code: 'internal', message: '服务器出错' })
+    expect(errorReason(err, 'en')).toBe('server error')
+  })
+
+  it('keeps the upstream diagnostic text out of the reason but still hands back the saved node', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ error: 'upstream', message: 'proxy: dial tcp 127.0.0.1:9: connection refused', node: { id: 'n1' } }, 502)
+    )
+
+    const err = await rejectionOf(api.generate({ mode: 'txt2img', prompt: 'x', model: 'gpt-image-2' }))
+
+    expect(err).toMatchObject({ status: 502, code: 'upstream', message: '上游生成失败', node: { id: 'n1' } })
+    expect(errorReason(err, 'en')).toBe('upstream service error')
+  })
+
+  it('uses the backend message when its code has no phrase', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ error: 'quota_exceeded', message: '今日额度已用完' }, 403))
+
+    const err = await rejectionOf(api.deleteResult('r1'))
+
+    expect(err).toMatchObject({ status: 403, code: 'quota_exceeded', message: '今日额度已用完' })
+    expect(errorReason(err, 'en')).toBe('今日额度已用完')
+  })
+
+  it('falls back to the status code when the body says nothing', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Bad Gateway', { status: 502, statusText: 'Bad Gateway' }))
+
+    const err = await rejectionOf(api.deleteResult('r1'))
+
+    expect(err).toMatchObject({ status: 502, message: '请求失败（502）' })
+    expect(errorReason(err, 'en')).toBe('request failed (502)')
+  })
+
+  it('reports a failed fetch as a network failure', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'))
+
+    const err = await rejectionOf(api.deleteResult('r1'))
+
+    expect(err).toMatchObject({ network: true, message: '网络连接失败' })
+    expect(errorReason(err, 'en')).toBe('network connection failed')
+  })
+
+  it('reads errors that did not come from apiFetch as unknown, without their raw text', () => {
+    expect(errorReason(new TypeError("Cannot read properties of undefined (reading 'id')"))).toBe('未知错误')
+    expect(errorReason('boom', 'en')).toBe('unknown error')
   })
 })
 

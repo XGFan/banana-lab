@@ -89,8 +89,7 @@ test('画布重命名失败：错误原因显示在标题输入框下方', async
   await input.press('Enter');
 
   const error = node.getByTestId(`node-error-${created.id}`);
-  await expect(error).toContainText('重命名失败');
-  await expect(error).toContainText('internal');
+  await expect(error).toHaveText('重命名失败：服务器出错');
   await expect(input).toHaveValue('Will fail');
   expect(await nodeTitle(request, created.id)).toBe(created.title);
 
@@ -281,8 +280,7 @@ test('画布撤销归档失败只改自己那行：先归档 A 再归档 B，A �
   const undoA = page.waitForResponse(patchOf(first.id));
   await noticeA.getByTestId('graph-undo-archive').click();
   await undoA;
-  await expect(noticeA).toContainText('撤销失败');
-  await expect(noticeA).toContainText('internal');
+  await expect(noticeA.getByRole('alert')).toHaveText('撤销失败：服务器出错');
   await expect(noticeB).toContainText('已归档');
   await expect(noticeB.getByTestId('graph-undo-archive')).toHaveText('撤销');
   await expect(noticeB.getByTestId('graph-undo-archive')).toBeEnabled();
@@ -312,8 +310,7 @@ test('画布撤销归档失败：显示「撤销失败」，点关闭后消失',
   );
   const notice = page.getByTestId('graph-archived-notice');
   await page.getByTestId('graph-undo-archive').click();
-  await expect(notice).toContainText('撤销失败');
-  await expect(notice).toContainText('internal');
+  await expect(notice.getByRole('alert')).toHaveText('撤销失败：服务器出错');
   await expect(node).toHaveCount(0);
 
   await notice.getByRole('button', { name: '关闭' }).click();

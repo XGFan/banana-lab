@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getModels, fetchParamsSchema, type ModelInfo, type ParamsSchema } from '../../lib/api';
+import { errorReason, getModels, fetchParamsSchema, type ModelInfo, type ParamsSchema } from '../../lib/api';
 import { ModelSelector } from '../ModelSelector';
 import { ParamPanel } from '../ParamPanel';
 import { extractDefaults } from '../paramPanelUtils';
@@ -63,7 +63,7 @@ export function GenerateWithModelModal({
       await onSubmit(selectedModel, params);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Generation failed');
+      setError(`Failed to generate: ${errorReason(err, 'en')}`);
     } finally {
       setSubmitting(false);
     }

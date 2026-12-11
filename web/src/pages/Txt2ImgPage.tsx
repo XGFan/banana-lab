@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, getModels, fetchParamsSchema } from '../lib/api';
+import { api, errorReason, getModels, fetchParamsSchema } from '../lib/api';
 import type { ApiError, Image, ModelInfo, ParamsSchema, Result, PromptFragment, PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
 import { ModelSelector } from '../components/ModelSelector';
@@ -311,7 +311,7 @@ export function Txt2ImgPage() {
         setError(apiErr.fields[0].message);
       } else {
         setFieldErrors([]);
-        setError(err instanceof Error ? err.message : '系统繁忙，请稍后重试');
+        setError(`Failed to generate: ${errorReason(err, 'en')}`);
       }
     } finally {
       setLoading(false);
@@ -339,7 +339,7 @@ export function Txt2ImgPage() {
     } catch (err) {
       setResultDeleteError({
         resultId,
-        message: `Failed to delete result: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Failed to delete result: ${errorReason(err, 'en')}`,
       });
     } finally {
       setDeletingResultIds(prev => prev.filter(id => id !== resultId));
@@ -360,7 +360,7 @@ export function Txt2ImgPage() {
       });
       clearSelectedNode();
     } catch (err) {
-      setDeleteNodeError(`Failed to delete prompt node: ${err instanceof Error ? err.message : String(err)}`);
+      setDeleteNodeError(`Failed to delete prompt node: ${errorReason(err, 'en')}`);
     }
   };
 
