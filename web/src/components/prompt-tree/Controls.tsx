@@ -37,7 +37,7 @@ export function GraphControls({
       <div className="flex items-center gap-2 bg-joy-surface p-1 rounded-lg border border-joy-border shadow-(--joy-shadow-sm)">
         <NativeSelect 
           value={mode} 
-          onChange={(e) => setMode(e.target.value as any)}
+          onChange={(e) => setMode(e.target.value as PromptMode | 'all')}
         >
           <option value="all">全部模式</option>
           <option value="txt2img">文生图</option>

@@ -35,7 +35,7 @@ describe('promptEditor adapter empty library semantics', () => {
       version: 1,
     };
 
-    const snippets = snippetsFromLibrary(state as any);
+    const snippets = snippetsFromLibrary(state);
     expect(snippets).toHaveLength(1);
     expect(snippets[0]).toMatchObject({
       id: 'group-1',
@@ -109,7 +109,7 @@ describe('promptEditor adapter multiline semantics', () => {
       version: 1,
     };
 
-    const snippets = snippetsFromLibrary(state as any);
+    const snippets = snippetsFromLibrary(state);
     expect(snippets).toHaveLength(1);
     expect(snippets[0]?.content_fragments).toEqual([
       { type: 'text', text: 'line A', id: 'p1' },
@@ -136,7 +136,7 @@ describe('promptEditor adapter multiline semantics', () => {
       version: 1,
     };
 
-    const snippets = snippetsFromLibrary(original as any);
+    const snippets = snippetsFromLibrary(original);
     const reloaded = libraryFromSnippets(snippets) as unknown as PromptCollectionState;
 
     expect(reloaded.groupOrder).toEqual(['group-1']);

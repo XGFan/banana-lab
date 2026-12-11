@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { Txt2ImgPage } from '../Txt2ImgPage';
-import { api } from '../../lib/api';
+import { api, type GenerateResponse } from '../../lib/api';
+import type { PromptEditorSDKProps } from '@xgfan/prompt-editor';
+
+// API fixtures only carry the fields the page reads; they are not complete responses.
+type NodeResponse = Awaited<ReturnType<typeof api.getNode>>;
 
 function LocationProbe() {
   const location = useLocation();
@@ -25,12 +29,12 @@ vi.mock('../../lib/api', () => ({
   },
   getModels: vi.fn().mockResolvedValue([]),
   fetchParamsSchema: vi.fn().mockResolvedValue({ type: 'object', properties: {} }),
-  imageUrl: (img: any) => img?.file_path || '',
+  imageUrl: (img: { file_path?: string } | undefined) => img?.file_path || '',
 }));
 
 // Mock SDK with correct PromptCollectionState structure
 vi.mock('@xgfan/prompt-editor', () => ({
-  PromptEditorSDK: ({ onSave, onCancel, value }: any) => (
+  PromptEditorSDK: ({ onSave, onCancel, value }: Pick<PromptEditorSDKProps, 'onSave' | 'onCancel' | 'value'>) => (
     <div data-testid="prompt-editor-sdk-modal">
       <button 
         data-testid="sdk-save-btn" 
@@ -62,8 +66,8 @@ vi.mock('../../components/ImagePreviewModal', () => ({
 describe('Txt2ImgPage UI', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (api.getPromptTree as any).mockResolvedValue({ root_id: 'root-1', nodes: [] });
-    (api.listPromptSnippets as any).mockResolvedValue([]);
+    vi.mocked(api.getPromptTree).mockResolvedValue({ root_id: 'root-1', nodes: [] });
+    vi.mocked(api.listPromptSnippets).mockResolvedValue([]);
   });
 
   it('always shows Generate button but handles branching based on dirty state', async () => {
@@ -101,16 +105,16 @@ describe('Txt2ImgPage UI', () => {
   });
 
   it('switches URL node_id to new node after generate from historical node', async () => {
-    (api.getNode as any).mockResolvedValue({
+    vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'node-old', prompt: 'old prompt', aspect_ratio: '1:1' },
       images: [{ id: 'img-1', file_path: '/old.png' }],
       results: [{ id: 'r-1', image_id: 'img-1' }],
-    });
-    (api.generate as any).mockResolvedValue({
+    } as unknown as NodeResponse);
+    vi.mocked(api.generate).mockResolvedValue({
       node: { id: 'node-new', prompt: 'new prompt' },
       images: [],
       results: [],
-    });
+    } as unknown as GenerateResponse);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=node-old']}>
@@ -145,16 +149,16 @@ describe('Txt2ImgPage UI', () => {
   });
 
   it('keeps URL node_id unchanged after reroll', async () => {
-    (api.getNode as any).mockResolvedValue({
+    vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'node-old', prompt: 'old prompt', aspect_ratio: '1:1' },
       images: [],
       results: [],
-    });
-    (api.reroll as any).mockResolvedValue({
+    } as unknown as NodeResponse);
+    vi.mocked(api.reroll).mockResolvedValue({
       node: { id: 'node-old', prompt: 'old prompt' },
       images: [],
       results: [],
-    });
+    } as unknown as GenerateResponse);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=node-old']}>
@@ -184,7 +188,7 @@ describe('Txt2ImgPage UI', () => {
 
   it('clears selected state when tree lookup returns 404 not_found', async () => {
     const err = Object.assign(new Error('not found'), { status: 404, code: 'not_found' });
-    (api.getPromptTree as any).mockRejectedValue(err);
+    vi.mocked(api.getPromptTree).mockRejectedValue(err);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=invalid-node']}>
@@ -217,16 +221,16 @@ describe('Txt2ImgPage UI', () => {
   // #image-size / #aspect-ratio selectors no longer exist in the UI.
 
   it('handles fork flow correctly: prefill, open modal, and maintain parent semantics', async () => {
-    (api.getNode as any).mockResolvedValue({
+    vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'source-id', prompt: 'source prompt', aspect_ratio: '1:1' },
       images: [{ id: 'img-1', file_path: '/src.png' }],
       results: [{ id: 'r-1', image_id: 'img-1' }],
-    });
-    (api.generate as any).mockResolvedValue({
+    } as unknown as NodeResponse);
+    vi.mocked(api.generate).mockResolvedValue({
       node: { id: 'forked-id', prompt: 'forked prompt' },
       images: [],
       results: [],
-    });
+    } as unknown as GenerateResponse);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=source-id']}>

@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test';
-import { setPromptViaSdkModal } from './helpers/promptEditor';
 
-const createNode = (id: string, prompt: string, overrides: any = {}) => {
+const createNode = (id: string, prompt: string, overrides: Record<string, unknown> = {}) => {
   const now = new Date().toISOString();
   return {
     id,
@@ -67,7 +66,7 @@ test.describe('Prompt Node UX Enhancements', () => {
       },
     }));
 
-    let capturedPayload: any = null;
+    let capturedPayload: unknown = null;
     await page.route('**/api/generate', async (route) => {
       capturedPayload = route.request().postDataJSON();
       await route.fulfill({

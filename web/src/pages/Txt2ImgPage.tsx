@@ -106,7 +106,7 @@ export function Txt2ImgPage() {
     });
   };
 
-  const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: any; readOnly?: boolean }) => {
+  const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: PromptCollectionState | PromptFragment[]; readOnly?: boolean }) => {
     const openWith = (snippets: PromptSnippet[]) => {
       librarySnippetsRef.current = snippets;
       const p = options?.initialPrompt !== undefined ? options.initialPrompt : prompt;

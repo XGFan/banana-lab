@@ -135,7 +135,6 @@ test.describe('Sidebar', () => {
     await page.getByTestId('generate').click();
     await gen2Promise;
     await expect(page).toHaveURL(/node_id=/, { timeout: 15000 });
-    const node2Id = new URL(page.url()).searchParams.get('node_id');
 
     const reloadPromise = page.waitForResponse('**/api/prompts*');
     await page.reload();

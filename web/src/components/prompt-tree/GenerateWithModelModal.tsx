@@ -14,9 +14,6 @@ interface GenerateWithModelModalProps {
 }
 
 export function GenerateWithModelModal({
-  nodeId: _nodeId,
-  nodeMode: _nodeMode,
-  nodePrompt: _nodePrompt,
   onSubmit,
   onClose,
 }: GenerateWithModelModalProps) {

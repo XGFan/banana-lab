@@ -4,7 +4,7 @@ import { setPromptViaSdkModal } from './helpers/promptEditor';
 test('user journey: txt2img to img2img', async ({ page }) => {
   test.setTimeout(60000);
 
-  let lastNode: any = null;
+  let lastNode: { id: string; [key: string]: unknown } | null = null;
   let generateCount = 0;
 
   await page.route('**/api/prompts*', async (route) => {

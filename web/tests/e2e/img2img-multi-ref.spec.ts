@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
 
 const pngBase64 =
@@ -37,7 +37,7 @@ const createGeneratedImage = (id: string) => ({
   created_at: new Date().toISOString(),
 });
 
-const uploadFile = async (page: any, name: string) => {
+const uploadFile = async (page: Page, name: string) => {
   await page.getByTestId('file-input').setInputFiles({
     name,
     mimeType: 'image/png',
@@ -66,7 +66,7 @@ test('img2img multi ref upload, delete, limit, payload, and preview', async ({ p
     });
   });
 
-  let capturedBody: any = null;
+  let capturedBody: { prompt?: string } | null = null;
   const newNodeId = 'node-img2img-result';
 
   await page.route('**/api/generate', async (route) => {

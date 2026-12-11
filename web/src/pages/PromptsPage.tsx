@@ -372,13 +372,15 @@ function PromptsPageContent() {
             },
           });
           
-          n.raw.parent_id && nodeMap.has(n.raw.parent_id) && flowEdges.push({
-            id: `${n.raw.parent_id}-${n.id}`,
-            source: n.raw.parent_id,
-            target: n.id,
-            type: 'smoothstep',
-            markerEnd: { type: MarkerType.ArrowClosed },
-          });
+          if (n.raw.parent_id && nodeMap.has(n.raw.parent_id)) {
+            flowEdges.push({
+              id: `${n.raw.parent_id}-${n.id}`,
+              source: n.raw.parent_id,
+              target: n.id,
+              type: 'smoothstep',
+              markerEnd: { type: MarkerType.ArrowClosed },
+            });
+          }
 
           n.children.forEach(traverse);
         };

@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import { GenerateWithModelModal } from './GenerateWithModelModal';
+import type { ModelSelector } from '../ModelSelector';
+import type { ParamPanel } from '../ParamPanel';
+import type { ParamsSchema } from '../../lib/api';
 
 vi.mock('../../lib/api', () => ({
   getModels: vi.fn().mockResolvedValue([
@@ -22,14 +26,14 @@ vi.mock('../../lib/api', () => ({
 }));
 
 vi.mock('../ModelSelector', () => ({
-  ModelSelector: ({ models, value, onChange, disabled }: any) => (
+  ModelSelector: ({ models, value, onChange, disabled }: ComponentProps<typeof ModelSelector>) => (
     <select
       data-testid="model-selector"
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     >
-      {models.map((m: any) => (
+      {models.map((m) => (
         <option key={m.id} value={m.id}>{m.label}</option>
       ))}
     </select>
@@ -37,7 +41,7 @@ vi.mock('../ModelSelector', () => ({
 }));
 
 vi.mock('../ParamPanel', () => ({
-  ParamPanel: ({ schema, value, onChange, disabled }: any) => (
+  ParamPanel: ({ schema, value, onChange, disabled }: ComponentProps<typeof ParamPanel>) => (
     schema ? (
       <div data-testid="param-panel">
         <select
@@ -55,10 +59,10 @@ vi.mock('../ParamPanel', () => ({
 }));
 
 vi.mock('../paramPanelUtils', () => ({
-  extractDefaults: (schema: any) => {
+  extractDefaults: (schema: ParamsSchema) => {
     const props = schema?.properties ?? {};
     return Object.fromEntries(
-      Object.entries(props).map(([k, v]: any) => [k, v.default])
+      Object.entries(props).map(([k, v]) => [k, (v as { default?: unknown }).default])
     );
   },
 }));

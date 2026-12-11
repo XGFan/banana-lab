@@ -158,7 +158,7 @@ export function normalizeLegacyFragmentsToCollection(fragments: PromptFragment[]
   const now = new Date().toISOString();
 
   fragments.forEach((fragment) => {
-    const promptId = (fragment as any).id || generateId();
+    const promptId = (fragment.id as string | undefined) || generateId();
     promptIds.push(promptId);
     prompts[promptId] = {
       ...fragment, 

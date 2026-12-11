@@ -1,7 +1,13 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { api } from '../../lib/api';
+import { api, type PromptSnippet, type PromptTreeResponse } from '../../lib/api';
+import type { PromptEditorSDKProps } from '@xgfan/prompt-editor';
 import { MemoryRouter } from 'react-router-dom';
+
+// API fixtures only carry the fields the page reads; they are not complete responses.
+type NodeResponse = Awaited<ReturnType<typeof api.getNode>>;
+type MockSdkProps = Pick<PromptEditorSDKProps, 'onLibraryChange' | 'value' | 'initialLibrary' | 'readOnly'>;
+type MockSdkHandle = { requestSave: () => Promise<unknown> };
 
 // Mock API before importing Img2ImgPage
 vi.mock('../../lib/api', () => ({
@@ -22,16 +28,15 @@ vi.mock('../../lib/api', () => ({
   },
   getModels: vi.fn().mockResolvedValue([]),
   fetchParamsSchema: vi.fn().mockResolvedValue({ type: 'object', properties: {} }),
-  imageUrl: (img: any) => img?.file_path || '',
+  imageUrl: (img: { file_path?: string } | undefined) => img?.file_path || '',
 }));
 
-vi.mock('@xgfan/prompt-editor', () => {
-  const React = require('react');
-  const { forwardRef, useImperativeHandle, useState } = React;
+vi.mock('@xgfan/prompt-editor', async () => {
+  const { forwardRef, useImperativeHandle, useState } = await import('react');
   
   return {
-    PromptEditorSDK: forwardRef(({ onLibraryChange, value, initialLibrary, readOnly }: any, ref: any) => {
-      const [fragments, setFragments] = useState(value?.fragments);
+    PromptEditorSDK: forwardRef<MockSdkHandle, MockSdkProps>(({ onLibraryChange, value, initialLibrary, readOnly }, ref) => {
+      const [fragments, setFragments] = useState<unknown>(value?.fragments);
       const [shouldFail, setShouldFail] = useState(false);
 
       useImperativeHandle(ref, () => ({
@@ -109,11 +114,11 @@ import { Img2ImgPage } from '../Img2ImgPage';
 describe('Img2ImgPage SDK Integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (api.listPromptSnippets as any).mockResolvedValue([]);
-    (api.replacePromptSnippets as any).mockImplementation(async (payload: any) => payload);
-    (api.getPromptTree as any).mockResolvedValue({});
-    (api.getNode as any).mockResolvedValue({ node: { id: 'test-node', prompt: 'test' }, images: [], results: [] });
-    (api.listLibrary as any).mockResolvedValue([]);
+    vi.mocked(api.listPromptSnippets).mockResolvedValue([]);
+    vi.mocked(api.replacePromptSnippets).mockImplementation(async (payload) => payload as PromptSnippet[]);
+    vi.mocked(api.getPromptTree).mockResolvedValue({} as PromptTreeResponse);
+    vi.mocked(api.getNode).mockResolvedValue({ node: { id: 'test-node', prompt: 'test' }, images: [], results: [] } as unknown as NodeResponse);
+    vi.mocked(api.listLibrary).mockResolvedValue([]);
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -208,11 +213,11 @@ describe('Img2ImgPage SDK Integration', () => {
   });
 
   it('opens SDK modal in readOnly mode when view button is clicked', async () => {
-    (api.getNode as any).mockResolvedValue({ 
+    vi.mocked(api.getNode).mockResolvedValue({ 
       node: { id: 'test-node', prompt: 'test prompt' }, 
       images: [{ id: 'img-1', file_path: '/test.png' }], 
       results: [{ id: 'r-1', image_id: 'img-1' }] 
-    });
+    } as unknown as NodeResponse);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=test-node']}>

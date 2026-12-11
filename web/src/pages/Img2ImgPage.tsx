@@ -110,7 +110,7 @@ export function Img2ImgPage() {
     });
   };
 
-  const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: any; readOnly?: boolean }) => {
+  const handleOpenEditor = useCallback(async (options?: { initialPrompt?: string; initialFragments?: PromptCollectionState | PromptFragment[]; readOnly?: boolean }) => {
     const openWith = (snippets: PromptSnippet[]) => {
       librarySnippetsRef.current = snippets;
       const p = options?.initialPrompt !== undefined ? options.initialPrompt : prompt;
@@ -213,6 +213,7 @@ export function Img2ImgPage() {
         });
         setSourceImages(detailed);
       } catch {
+        // Keep the placeholders when library details can't be loaded; the reference ids are unaffected.
       }
     };
 

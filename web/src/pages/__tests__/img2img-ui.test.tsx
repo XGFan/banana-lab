@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { Img2ImgPage } from '../Img2ImgPage';
-import { api } from '../../lib/api';
+import { api, type GenerateResponse, type Image } from '../../lib/api';
+import type { PromptEditorSDKProps } from '@xgfan/prompt-editor';
+
+// API fixtures only carry the fields the page reads; they are not complete responses.
+type NodeResponse = Awaited<ReturnType<typeof api.getNode>>;
 
 function LocationProbe() {
   const { search } = useLocation();
@@ -26,7 +30,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 vi.mock('@xgfan/prompt-editor', () => ({
-  PromptEditorSDK: ({ onSave, value }: any) => (
+  PromptEditorSDK: ({ onSave, value }: Pick<PromptEditorSDKProps, 'onSave' | 'value'>) => (
     <div data-testid="prompt-editor-sdk-modal">
       <button 
         data-testid="sdk-save-btn" 
@@ -51,9 +55,9 @@ vi.mock('@xgfan/prompt-editor', () => ({
 describe('Img2ImgPage UI', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (api.listLibrary as any).mockResolvedValue([]);
-    (api.listPromptSnippets as any).mockResolvedValue([]);
-    (api.getPromptTree as any).mockResolvedValue({ root_id: 'root-1', nodes: [] });
+    vi.mocked(api.listLibrary).mockResolvedValue([]);
+    vi.mocked(api.listPromptSnippets).mockResolvedValue([]);
+    vi.mocked(api.getPromptTree).mockResolvedValue({ root_id: 'root-1', nodes: [] });
   });
 
   it('renders multi-reference image upload card', () => {
@@ -67,13 +71,13 @@ describe('Img2ImgPage UI', () => {
   });
 
   it('uses reference_image_ids in generate payload', async () => {
-    const mockImage = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
-    (api.upload as any).mockResolvedValue({ image: mockImage });
-    (api.generate as any).mockResolvedValue({
+    const mockImage: Image = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
+    vi.mocked(api.upload).mockResolvedValue({ image: mockImage });
+    vi.mocked(api.generate).mockResolvedValue({
       node: { id: 'node-1', prompt: '' },
       images: [],
       results: [],
-    });
+    } as unknown as GenerateResponse);
 
     render(
       <MemoryRouter>
@@ -109,18 +113,18 @@ describe('Img2ImgPage UI', () => {
   });
 
   it('uses reroll endpoint when prompt not dirty and node selected', async () => {
-    const mockImage = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
-    (api.upload as any).mockResolvedValue({ image: mockImage });
-    (api.getNode as any).mockResolvedValue({
+    const mockImage: Image = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
+    vi.mocked(api.upload).mockResolvedValue({ image: mockImage });
+    vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'node-1', prompt: 'keep same', reference_image_ids: [] },
       images: [],
       results: [],
-    });
-    (api.reroll as any).mockResolvedValue({
+    } as unknown as NodeResponse);
+    vi.mocked(api.reroll).mockResolvedValue({
       node: { id: 'node-1', prompt: 'keep same' },
       images: [],
       results: [],
-    });
+    } as unknown as GenerateResponse);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=node-1']}>
@@ -160,11 +164,11 @@ describe('Img2ImgPage UI', () => {
   });
   
   it('updates prompt via SDK and switches to generate mode (dirty state)', async () => {
-     (api.getNode as any).mockResolvedValue({
+     vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'node-1', prompt: 'initial' },
       images: [{ id: 'img-1', file_path: '/init.png' }],
       results: [{ id: 'r-1', image_id: 'img-1' }],
-    });
+    } as unknown as NodeResponse);
     
     render(
       <MemoryRouter initialEntries={['/?node_id=node-1']}>
@@ -187,8 +191,8 @@ describe('Img2ImgPage UI', () => {
     expect(screen.getByTestId('prompt')).toHaveValue('new prompt');
 
     // Add reference image to allow generate
-    const mockImage = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
-    (api.upload as any).mockResolvedValue({ image: mockImage });
+    const mockImage: Image = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
+    vi.mocked(api.upload).mockResolvedValue({ image: mockImage });
     const fileInput = screen.getByTestId('file-input');
     fireEvent.change(fileInput, {
       target: { files: [new File([''], 'test1.png', { type: 'image/png' })] },
@@ -225,17 +229,17 @@ describe('Img2ImgPage UI', () => {
   // #image-size / #aspect-ratio selectors no longer exist in the UI.
 
   it('handles fork flow correctly: prefill, open modal, and maintain parent semantics', async () => {
-    (api.getNode as any).mockResolvedValue({
+    vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'source-id', prompt: 'source prompt', reference_image_ids: ['img-ref-1'] },
       images: [{ id: 'img-1', file_path: '/src.png' }],
       results: [{ id: 'r-1', image_id: 'img-1' }],
-    });
-    (api.generate as any).mockResolvedValue({
+    } as unknown as NodeResponse);
+    vi.mocked(api.generate).mockResolvedValue({
       node: { id: 'forked-id', prompt: 'forked prompt' },
       images: [],
       results: [],
-    });
-    (api.listLibrary as any).mockResolvedValue([
+    } as unknown as GenerateResponse);
+    vi.mocked(api.listLibrary).mockResolvedValue([
         { id: 'img-ref-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' }
     ]);
 

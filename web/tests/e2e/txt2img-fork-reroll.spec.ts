@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
 
-const createNode = (id: string, prompt: string, overrides: any = {}) => {
+const createNode = (id: string, prompt: string, overrides: Record<string, unknown> = {}) => {
   const now = new Date().toISOString();
   return {
     id,
@@ -160,7 +160,7 @@ test('generate request includes model and params', async ({ page }) => {
   // by the backend rewriter. The FE sends extractDefaults(paramsSchema) for the selected model.
   // For gpt-image-2 (the default), defaults are: size, quality, background, moderation,
   // output_format, output_compression, n, user.
-  let capturedBody: any = null;
+  let capturedBody: unknown = null;
   await page.route('**/api/generate', async (route) => {
     capturedBody = route.request().postDataJSON();
     await route.fulfill({
@@ -293,7 +293,7 @@ test('historical Generate & Fork updates node_id and remains on new node after r
 
   const oldImages = [createImage('old-1', oldNodeId)];
   const newImages = [createImage('new-1', newNodeId)];
-  let capturedGenerateBody: any = null;
+  let capturedGenerateBody: unknown = null;
 
   await page.route('**/api/nodes/*', async (route) => {
     const url = new URL(route.request().url());

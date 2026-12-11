@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ArchivePage } from '../ArchivePage';
-import { api } from '../../lib/api';
+import { api, type ArchiveResponse } from '../../lib/api';
 
 vi.mock('../../lib/api', () => ({
   api: {
@@ -23,7 +23,7 @@ describe('ArchivePage UI', () => {
   });
 
   it('fetches data on mount', async () => {
-    (api.getArchive as any).mockResolvedValue({ txt2img: [], img2img: [] });
+    vi.mocked(api.getArchive).mockResolvedValue({ txt2img: [], img2img: [] });
     render(<ArchivePage />);
     await waitFor(() => {
       expect(api.getArchive).toHaveBeenCalledWith({ from: undefined, to: undefined });
@@ -31,7 +31,7 @@ describe('ArchivePage UI', () => {
   });
 
   it('shows empty state when no data', async () => {
-    (api.getArchive as any).mockResolvedValue({ txt2img: [], img2img: [] });
+    vi.mocked(api.getArchive).mockResolvedValue({ txt2img: [], img2img: [] });
     render(<ArchivePage />);
     await waitFor(() => {
       expect(screen.getByTestId('archive-empty')).toBeInTheDocument();
@@ -39,7 +39,7 @@ describe('ArchivePage UI', () => {
   });
 
   it('shows data groups when data exists', async () => {
-    const mockData = {
+    const mockData: ArchiveResponse = {
       txt2img: [
         { id: '1', domain: 'txt2img', archived_at: '2023-01-01T12:00:00Z', asset: { file_path: 'foo.png' } }
       ],
@@ -47,7 +47,7 @@ describe('ArchivePage UI', () => {
         { id: '2', domain: 'img2img', archived_at: '2023-01-02T12:00:00Z', asset: { file_path: 'bar.png' } }
       ]
     };
-    (api.getArchive as any).mockResolvedValue(mockData);
+    vi.mocked(api.getArchive).mockResolvedValue(mockData);
 
     render(<ArchivePage />);
 
@@ -60,7 +60,7 @@ describe('ArchivePage UI', () => {
   });
 
   it('applies filters', async () => {
-    (api.getArchive as any).mockResolvedValue({ txt2img: [], img2img: [] });
+    vi.mocked(api.getArchive).mockResolvedValue({ txt2img: [], img2img: [] });
     render(<ArchivePage />);
 
     const fromInput = screen.getByTestId('archive-filter-from');

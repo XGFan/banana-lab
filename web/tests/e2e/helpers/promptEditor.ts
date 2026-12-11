@@ -21,7 +21,7 @@ export async function setPromptViaSdkModal(page: Page, text: string) {
     // Use trial click to check visibility without failing immediately if covered
     try {
       await promptArea.hover({ timeout: 2000 });
-    } catch (_e) {
+    } catch {
       // Ignore hover errors, proceed to try clicking edit button
     }
 
