@@ -53,7 +53,10 @@ test('图生图结果删除：原地两步确认，取消后结果还在，确�
 
   const deleteBox = (await deleteButton.boundingBox())!;
   await deleteButton.click({ force: true });
-  await expect(confirmButton).toHaveText('Confirm Delete');
+  // 卡片窄，确认按钮只写「Delete」，完整含义放在 aria-label 与 title 里
+  await expect(confirmButton).toHaveText('Delete');
+  await expect(confirmButton).toHaveAccessibleName('Confirm delete');
+  await expect(confirmButton).toHaveAttribute('title', 'Confirm delete');
   await expect(cancelButton).toBeFocused();
   // 卡片右对齐：「取消」落在原删除按钮所在的右侧，「确认」在它左边
   const cancelBox = (await cancelButton.boundingBox())!;
@@ -119,36 +122,68 @@ async function nodeWithResult(request: APIRequestContext, mode: 'txt2img' | 'img
   return target.node.id;
 }
 
+// 1000 宽是 4 列；1024 起变 5 列，卡片反而更窄；768 是 4 列里最窄的。
+// 窄于约 149px 的卡片上，原来的「Confirm Delete」会伸出卡片左边被滚动容器裁掉一截。
+const narrowViewports = [
+  { width: 1000, maxCard: 180 },
+  { width: 1024, maxCard: 149 },
+  { width: 768, maxCard: 149 },
+];
+
 for (const mode of ['txt2img', 'img2img'] as const) {
-  test(`结果卡片在 1100 宽下两步确认不换行，原删除按钮的中心落在「Cancel」上（${mode}）`, async ({ page, request }) => {
-    await page.setViewportSize({ width: 1100, height: 800 });
+  test(`结果卡片在窄视口下两步确认不换行、不被裁掉，原删除按钮的中心落在「Cancel」上（${mode}）`, async ({ page, request }) => {
     const nodeId = await nodeWithResult(request, mode);
     const [resultId] = await activeResultIds(request, nodeId);
-
-    await page.goto(`/${mode}?node_id=${nodeId}`);
     const deleteButton = page.getByTestId(`result-delete-button-${resultId}`);
-    await expect(deleteButton).toHaveCount(1);
-    // 图生图的结果区在首屏以下；先滚进视口，elementFromPoint 才取得到
-    await deleteButton.scrollIntoViewIfNeeded();
-    // 这个宽度下卡片不超过 180px，正是原来会换行的情况
-    const cardBox = (await deleteButton.locator('xpath=..').boundingBox())!;
-    expect(cardBox.width).toBeLessThanOrEqual(180);
-    const box = (await deleteButton.boundingBox())!;
-    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-
-    await deleteButton.click({ force: true });
     const confirmButton = page.getByTestId(`result-delete-${resultId}-confirm`);
     const cancelButton = page.getByTestId(`result-delete-${resultId}-cancel`);
-    await expect(cancelButton).toBeVisible();
-    const cancelBox = (await cancelButton.boundingBox())!;
-    const confirmBox = (await confirmButton.boundingBox())!;
-    expect(Math.abs(cancelBox.y - confirmBox.y)).toBeLessThanOrEqual(1);
 
-    const hit = await page.evaluate(
-      ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('data-testid'),
-      center,
-    );
-    expect(hit).toBe(`result-delete-${resultId}-cancel`);
+    for (const { width, maxCard } of narrowViewports) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/${mode}?node_id=${nodeId}`);
+      await expect(deleteButton).toHaveCount(1);
+      // 图生图的结果区在首屏以下；先滚进视口，elementFromPoint 才取得到
+      await deleteButton.scrollIntoViewIfNeeded();
+      const cardBox = (await deleteButton.locator('xpath=..').boundingBox())!;
+      expect(cardBox.width).toBeLessThanOrEqual(maxCard);
+      const box = (await deleteButton.boundingBox())!;
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+      await deleteButton.click({ force: true });
+      await expect(cancelButton).toBeVisible();
+      const cancelBox = (await cancelButton.boundingBox())!;
+      const confirmBox = (await confirmButton.boundingBox())!;
+      expect(Math.abs(cancelBox.y - confirmBox.y)).toBeLessThanOrEqual(1);
+
+      // 两个按钮都完整落在可视范围内：取所有会裁剪内容的祖先（滚动容器等）可视区域的交集
+      const visible = await cancelButton.evaluate((el) => {
+        const area = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+        for (let box = el.parentElement; box; box = box.parentElement) {
+          const style = getComputedStyle(box);
+          if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+          const rect = box.getBoundingClientRect();
+          const left = rect.left + box.clientLeft;
+          const top = rect.top + box.clientTop;
+          area.left = Math.max(area.left, left);
+          area.top = Math.max(area.top, top);
+          area.right = Math.min(area.right, left + box.clientWidth);
+          area.bottom = Math.min(area.bottom, top + box.clientHeight);
+        }
+        return area;
+      });
+      for (const button of [confirmBox, cancelBox]) {
+        expect(button.x, `${width} 宽`).toBeGreaterThanOrEqual(visible.left);
+        expect(button.x + button.width, `${width} 宽`).toBeLessThanOrEqual(visible.right);
+        expect(button.y, `${width} 宽`).toBeGreaterThanOrEqual(visible.top);
+        expect(button.y + button.height, `${width} 宽`).toBeLessThanOrEqual(visible.bottom);
+      }
+
+      const hit = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('data-testid'),
+        center,
+      );
+      expect(hit).toBe(`result-delete-${resultId}-cancel`);
+    }
   });
 }
 

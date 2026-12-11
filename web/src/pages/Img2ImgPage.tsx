@@ -893,7 +893,8 @@ export function Img2ImgPage() {
                            <InlineConfirm
                              className="absolute top-2 right-2 z-10 w-max"
                              size="sm"
-                             confirmLabel="Confirm Delete"
+                             confirmLabel="Delete"
+                             confirmTitle="Confirm delete"
                              cancelLabel="Cancel"
                              testId={`result-delete-${img.resultId}`}
                              onStart={() => setResultDeleteError(null)}

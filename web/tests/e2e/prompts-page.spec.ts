@@ -203,13 +203,25 @@ test('画布归档：撤销提示几秒后消失，之后可在显示归档里�
 const patchOf = (nodeId: string) => (resp: { url(): string; request(): { method(): string } }) =>
   resp.url().endsWith(`/api/prompts/${nodeId}`) && resp.request().method() === 'PATCH';
 
+const noticeOf = (page: Page, nodeId: string) => page.locator(`[data-testid="graph-archived-notice"][data-node-id="${nodeId}"]`);
+
+async function archiveOnCanvas(page: Page, nodeId: string) {
+  const node = page.locator(`.react-flow__node[data-id="${nodeId}"]`);
+  await node.locator('h3').click();
+  const archived = page.waitForResponse(patchOf(nodeId));
+  await page.getByRole('button', { name: '归档', exact: true }).click();
+  await archived;
+  await expect(node).toHaveCount(0);
+}
+
 test('画布撤销归档进行中又归档了另一个节点：撤销完成后不会清掉后者的「已归档 · 撤销」', async ({ page, request }) => {
   const first = await createNode(request, unique('canvas-race-a'));
   const second = await createNode(request, unique('canvas-race-b'));
   const nodeA = await openCanvasWith(page, first.id, [second.id]);
   const nodeB = page.locator(`.react-flow__node[data-id="${second.id}"]`);
-  const notice = page.getByTestId('graph-archived-notice');
-  const undo = page.getByTestId('graph-undo-archive');
+  const undoA = noticeOf(page, first.id).getByTestId('graph-undo-archive');
+  const noticeB = noticeOf(page, second.id);
+  const undoB = noticeB.getByTestId('graph-undo-archive');
 
   const archiveA = page.waitForResponse(patchOf(first.id));
   await page.getByRole('button', { name: '归档', exact: true }).click();
@@ -225,24 +237,66 @@ test('画布撤销归档进行中又归档了另一个节点：撤销完成后�
     if (route.request().method() === 'PATCH') await gate;
     await route.fallback();
   });
-  await undo.click();
-  await expect(undo).toHaveText('撤销中…');
+  await undoA.click();
+  await expect(undoA).toHaveText('撤销中…');
 
   await nodeB.locator('h3').click();
   const archiveB = page.waitForResponse(patchOf(second.id));
   await page.getByRole('button', { name: '归档', exact: true }).click();
   await archiveB;
   await expect(nodeB).toHaveCount(0);
-  await expect(undo).toHaveText('撤销');
+  // 两个节点各占一行：A 仍在撤销中，B 可撤销
+  await expect(undoA).toHaveText('撤销中…');
+  await expect(undoB).toHaveText('撤销');
 
   const restoreA = page.waitForResponse(patchOf(first.id));
   release();
   await restoreA;
   await expect(nodeA).toBeVisible();
+  await expect(noticeOf(page, first.id)).toHaveCount(0);
   // B 的提示还在，仍可撤销
-  await expect(notice).toContainText('已归档');
-  await expect(undo).toHaveText('撤销');
-  await expect(undo).toBeEnabled();
+  await expect(noticeB).toContainText('已归档');
+  await expect(undoB).toHaveText('撤销');
+  await expect(undoB).toBeEnabled();
+});
+
+test('画布撤销归档失败只改自己那行：先归档 A 再归档 B，A 撤销失败后 B 的「已归档 · 撤销」仍在', async ({ page, request }) => {
+  const first = await createNode(request, unique('canvas-undo-fail-a'));
+  const second = await createNode(request, unique('canvas-undo-fail-b'));
+  await openCanvasWith(page, first.id, [second.id]);
+  await page.route(`**/api/prompts/${first.id}`, async (route) => {
+    // 只让 A 的撤销（archived: false）失败，归档照常
+    const body = route.request().method() === 'PATCH' ? (route.request().postDataJSON() as { archived?: boolean }) : null;
+    if (body?.archived === false) return route.fulfill({ status: 500, json: { error: 'internal' } });
+    await route.fallback();
+  });
+
+  await archiveOnCanvas(page, first.id);
+  await archiveOnCanvas(page, second.id);
+  const noticeA = noticeOf(page, first.id);
+  const noticeB = noticeOf(page, second.id);
+  await expect(noticeA).toContainText(first.title);
+  await expect(noticeB).toContainText(second.title);
+
+  const undoA = page.waitForResponse(patchOf(first.id));
+  await noticeA.getByTestId('graph-undo-archive').click();
+  await undoA;
+  await expect(noticeA).toContainText('撤销失败');
+  await expect(noticeA).toContainText('internal');
+  await expect(noticeB).toContainText('已归档');
+  await expect(noticeB.getByTestId('graph-undo-archive')).toHaveText('撤销');
+  await expect(noticeB.getByTestId('graph-undo-archive')).toBeEnabled();
+});
+
+test('画布连续归档 4 个节点：最多留 3 行提示，去掉最早的那行', async ({ page, request }) => {
+  const created = [];
+  for (const name of ['a', 'b', 'c', 'd']) created.push(await createNode(request, unique(`canvas-notice-max-${name}`)));
+  await openCanvasWith(page, created[0].id, created.slice(1).map((n) => n.id));
+
+  for (const node of created) await archiveOnCanvas(page, node.id);
+  await expect(page.getByTestId('graph-archived-notice')).toHaveCount(3);
+  await expect(noticeOf(page, created[0].id)).toHaveCount(0);
+  for (const node of created.slice(1)) await expect(noticeOf(page, node.id)).toContainText(node.title);
 });
 
 test('画布撤销归档失败：显示「撤销失败」，点关闭后消失', async ({ page, request }) => {

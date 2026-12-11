@@ -343,6 +343,55 @@ test.describe('Sidebar', () => {
     await expect(notice).toHaveCount(0);
   });
 
+  test('menu actions: a failed archive only changes its own notice; the next archive notice stays', async ({ page, request }) => {
+    const first = await createTxt2ImgNode(request, `Fails A ${Date.now()}`);
+    const second = await createTxt2ImgNode(request, `Stays B ${Date.now()}`);
+    await reloadSidebar(page);
+    const itemA = page.getByTestId(`sidebar-item-${first}`);
+    const itemB = page.getByTestId(`sidebar-item-${second}`);
+    await expect(itemA).toBeVisible();
+    await expect(itemB).toBeVisible();
+
+    // A 的归档请求先挂住，之后失败
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/prompts/${first}`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      await gate;
+      await route.fulfill({ status: 500, json: { error: 'internal' } });
+    });
+
+    await archiveFromMenu(page, first);
+    const archiveB = page.waitForResponse(isPatchOf(second));
+    await archiveFromMenu(page, second);
+    await archiveB;
+    const noticeA = page.locator(`[data-testid="sidebar-archived-notice"][data-node-id="${first}"]`);
+    const noticeB = page.locator(`[data-testid="sidebar-archived-notice"][data-node-id="${second}"]`);
+    await expect(noticeA).toContainText('已归档');
+    await expect(noticeB).toContainText('已归档');
+
+    const failA = page.waitForResponse(isPatchOf(first));
+    release();
+    await failA;
+    await expect(noticeA).toContainText('归档失败');
+    await expect(itemA).toBeVisible();
+    // A 回到列表，紧跟在自己的失败提示下面
+    await expect(noticeA.locator('xpath=following-sibling::*[1]')).toHaveAttribute('data-testid', `sidebar-item-${first}`);
+    // B 的提示没被顶掉，仍可撤销
+    const undoB = noticeB.getByTestId('sidebar-undo-archive');
+    await expect(undoB).toHaveText('撤销');
+    await expect(itemB).toHaveCount(0);
+
+    const restoreB = page.waitForResponse(isPatchOf(second));
+    await undoB.click();
+    expect((await restoreB).request().postDataJSON()).toEqual({ archived: false });
+    await expect(itemB).toBeVisible();
+    await expect(noticeB).toHaveCount(0);
+    await expect(noticeA).toContainText('归档失败');
+  });
+
   test('banana lab overlap - sidebar header should contain title', async ({ page }) => {
     const header = page.getByTestId('sidebar-logo');
     const title = header.getByRole('heading', { name: /Banana Lab/i });

@@ -14,11 +14,12 @@ import '@xyflow/react/dist/style.css';
 
 import { api, getModels, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
 import { PromptNode, type AppNode } from '../components/prompt-tree/PromptNode';
-import { GraphControls } from '../components/prompt-tree/Controls';
+import { GraphControls, type ArchivedNoticeView } from '../components/prompt-tree/Controls';
 import { GenerateWithModelModal } from '../components/prompt-tree/GenerateWithModelModal';
 
 const NODE_WIDTH = 280; // w-64 (256) + margin
 const UNDO_TIMEOUT_MS = 5000;
+const MAX_NOTICES = 3;
 const LAYER_HEIGHT = 200;
 
 // Layout algorithm
@@ -79,6 +80,11 @@ const nodeTypes = {
   promptNode: PromptNode,
 };
 
+type ArchivedNotice = ArchivedNoticeView & {
+  // When the 撤销 offer ends.
+  expiresAt: number;
+};
+
 function PromptsPageContent() {
   const [nodes, setNodes, onNodesChange] = useNodesState<AppNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -101,19 +107,26 @@ function PromptsPageContent() {
   const [nodeError, setNodeError] = useState<{ nodeId: string; message: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const renameInFlightRef = useRef(false);
-  // Archiving runs without confirmation; the toolbar then offers 撤销 for a few seconds.
-  const [archivedNotice, setArchivedNotice] = useState<{ nodeId: string; status: 'archived' | 'restoring' | 'error'; message?: string } | null>(null);
+  // Archiving runs without confirmation; the toolbar then offers 撤销 for a few seconds,
+  // one row per node with its own deadline, at most three at a time.
+  const [archivedNotices, setArchivedNotices] = useState<ArchivedNotice[]>([]);
 
   useEffect(() => {
-    if (archivedNotice?.status !== 'archived') return;
-    const timer = window.setTimeout(() => setArchivedNotice(null), UNDO_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [archivedNotice]);
+    const timers = archivedNotices
+      .filter((notice) => notice.status === 'archived')
+      .map((notice) =>
+        window.setTimeout(
+          () => setArchivedNotices((prev) => prev.filter((n) => n.nodeId !== notice.nodeId)),
+          notice.expiresAt - Date.now(),
+        ),
+      );
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [archivedNotices]);
 
   // Actions
   const handleRename = () => {
     if (!selectedNodeId) return;
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     setActionError(null);
     setNodeError(null);
     setRenamingNodeId(selectedNodeId);
@@ -154,7 +167,7 @@ function PromptsPageContent() {
     const node = allApiNodes.find(n => n.id === selectedNodeId);
     if (!node) return;
 
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     setActionError(null);
     try {
       await api.updatePrompt(selectedNodeId, { pinned: !node.pinned });
@@ -172,7 +185,9 @@ function PromptsPageContent() {
     if (!node) return;
 
     const isArchived = !!node.archived_at;
-    setArchivedNotice(null);
+    const nodeId = selectedNodeId;
+    // Other nodes keep their notices; this node's earlier one gives way.
+    setArchivedNotices((prev) => prev.filter((n) => n.nodeId !== nodeId));
     setActionError(null);
     try {
       await api.updatePrompt(selectedNodeId, { archived: !isArchived });
@@ -180,7 +195,8 @@ function PromptsPageContent() {
       const now = new Date().toISOString();
       setAllApiNodes(prev => prev.map(n => n.id === selectedNodeId ? { ...n, archived_at: isArchived ? undefined : now } : n));
       if (!isArchived) {
-        setArchivedNotice({ nodeId: selectedNodeId, status: 'archived' });
+        const notice: ArchivedNotice = { nodeId, title: node.title, status: 'archived', expiresAt: Date.now() + UNDO_TIMEOUT_MS };
+        setArchivedNotices((prev) => [...prev.filter((n) => n.nodeId !== nodeId), notice].slice(-MAX_NOTICES));
       }
       if (!isArchived && !showArchived) {
         setSelectedNodeId(undefined); // Deselect if hiding
@@ -191,18 +207,20 @@ function PromptsPageContent() {
     }
   };
 
-  const handleUndoArchive = async () => {
-    if (!archivedNotice || archivedNotice.status !== 'archived') return;
-    const notice = archivedNotice;
-    setArchivedNotice({ ...notice, status: 'restoring' });
+  const updateNotice = (nodeId: string, patch: Partial<ArchivedNotice>) =>
+    setArchivedNotices((prev) => prev.map((n) => (n.nodeId === nodeId ? { ...n, ...patch } : n)));
+
+  const handleUndoArchive = async (nodeId: string) => {
+    const notice = archivedNotices.find((n) => n.nodeId === nodeId);
+    if (!notice || notice.status !== 'archived') return;
+    updateNotice(nodeId, { status: 'restoring' });
     try {
-      await api.updatePrompt(notice.nodeId, { archived: false });
-      setAllApiNodes(prev => prev.map(n => n.id === notice.nodeId ? { ...n, archived_at: undefined } : n));
-      // Another node may have been archived meanwhile; keep its notice.
-      setArchivedNotice(current => (current?.nodeId === notice.nodeId ? null : current));
+      await api.updatePrompt(nodeId, { archived: false });
+      setAllApiNodes(prev => prev.map(n => n.id === nodeId ? { ...n, archived_at: undefined } : n));
+      setArchivedNotices((prev) => prev.filter((n) => n.nodeId !== nodeId));
     } catch (err) {
       console.error(err);
-      setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${err instanceof Error ? err.message : String(err)}` });
+      updateNotice(nodeId, { status: 'error', message: `撤销失败：${err instanceof Error ? err.message : String(err)}` });
     }
   };
 
@@ -210,7 +228,7 @@ function PromptsPageContent() {
   const handleDelete = async () => {
     if (!selectedNodeId) return;
 
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     setActionError(null);
     try {
       await api.deletePrompt(selectedNodeId);
@@ -223,7 +241,7 @@ function PromptsPageContent() {
   };
 
   const handleRerollGroup = useCallback(async (nodeId: string, modelId: string, latestParams: Record<string, unknown>) => {
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     setNodeError(null);
     try {
       await api.reroll(nodeId, { model: modelId, params: latestParams });
@@ -456,9 +474,9 @@ function PromptsPageContent() {
         isPinned={selectedNode?.pinned}
         isArchived={!!selectedNode?.archived_at}
         error={actionError}
-        archivedNotice={archivedNotice}
+        archivedNotices={archivedNotices}
         onUndoArchive={handleUndoArchive}
-        onDismissArchivedNotice={() => setArchivedNotice(null)}
+        onDismissArchivedNotice={(nodeId) => setArchivedNotices((prev) => prev.filter((n) => n.nodeId !== nodeId))}
       />
       
       {loading && allApiNodes.length === 0 && (

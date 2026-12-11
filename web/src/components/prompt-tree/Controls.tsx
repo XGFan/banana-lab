@@ -3,6 +3,13 @@ import { dangerButtonClass, quietButtonClass, smallQuietButtonClass } from '../.
 import { InlineConfirm } from '../InlineConfirm';
 import { NativeSelect } from '../NativeSelect';
 
+export interface ArchivedNoticeView {
+  nodeId: string;
+  title: string;
+  status: 'archived' | 'restoring' | 'error';
+  message?: string;
+}
+
 interface ControlsProps {
   mode: PromptMode | 'all';
   setMode: (mode: PromptMode | 'all') => void;
@@ -16,9 +23,9 @@ interface ControlsProps {
   isPinned?: boolean;
   isArchived?: boolean;
   error?: string | null;
-  archivedNotice?: { status: 'archived' | 'restoring' | 'error'; message?: string } | null;
-  onUndoArchive?: () => void;
-  onDismissArchivedNotice?: () => void;
+  archivedNotices?: ArchivedNoticeView[];
+  onUndoArchive?: (nodeId: string) => void;
+  onDismissArchivedNotice?: (nodeId: string) => void;
 }
 
 export function GraphControls({ 
@@ -28,7 +35,7 @@ export function GraphControls({
   onRename, onPin, onArchive, onDelete,
   isPinned, isArchived,
   error,
-  archivedNotice, onUndoArchive, onDismissArchivedNotice,
+  archivedNotices = [], onUndoArchive, onDismissArchivedNotice,
 }: ControlsProps) {
   return (
     <div className="absolute top-4 left-4 z-10 flex flex-col gap-2">
@@ -84,32 +91,40 @@ export function GraphControls({
         </p>
       )}
 
-      {/* 归档可撤销：直接执行后在这里留一行「已归档 · 撤销」 */}
-      {archivedNotice && (archivedNotice.status === 'error' ? (
-        <div data-testid="graph-archived-notice" className="flex max-w-md items-center gap-3 rounded-md border border-joy-err bg-joy-err-soft px-3 py-2 text-joy-err-text">
-          <p role="alert" className="min-w-0 flex-1 break-words">{archivedNotice.message}</p>
-          <button type="button" onClick={onDismissArchivedNotice} className={smallQuietButtonClass}>
+      {/* 归档可撤销：直接执行后在这里每个节点留一行「已归档 标题 · 撤销」 */}
+      {archivedNotices.map((notice) => (notice.status === 'error' ? (
+        <div
+          key={notice.nodeId}
+          data-testid="graph-archived-notice"
+          data-node-id={notice.nodeId}
+          className="flex max-w-md items-center gap-3 rounded-md border border-joy-err bg-joy-err-soft px-3 py-2 text-joy-err-text"
+        >
+          <p role="alert" className="min-w-0 flex-1 break-words">{notice.message}</p>
+          <button type="button" onClick={() => onDismissArchivedNotice?.(notice.nodeId)} className={smallQuietButtonClass}>
             关闭
           </button>
         </div>
       ) : (
         <div
+          key={notice.nodeId}
           data-testid="graph-archived-notice"
-          className="flex items-center gap-1.5 self-start rounded-lg border border-joy-border bg-joy-surface px-3 py-1.5 text-joy-muted shadow-(--joy-shadow-sm)"
+          data-node-id={notice.nodeId}
+          className="flex max-w-md items-center gap-1.5 self-start rounded-lg border border-joy-border bg-joy-surface px-3 py-1.5 text-joy-muted shadow-(--joy-shadow-sm)"
         >
-          <span>已归档</span>
+          <span className="shrink-0">已归档</span>
+          <span className="min-w-0 truncate text-joy-fg-secondary" title={notice.title || 'Untitled'}>{notice.title || 'Untitled'}</span>
           <span aria-hidden="true">·</span>
           <button
             type="button"
             data-testid="graph-undo-archive"
-            onClick={onUndoArchive}
-            disabled={archivedNotice.status === 'restoring'}
-            className="rounded-sm font-medium text-joy-accent-text underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+            onClick={() => onUndoArchive?.(notice.nodeId)}
+            disabled={notice.status === 'restoring'}
+            className="shrink-0 rounded-sm font-medium text-joy-accent-text underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
           >
-            {archivedNotice.status === 'restoring' ? '撤销中…' : '撤销'}
+            {notice.status === 'restoring' ? '撤销中…' : '撤销'}
           </button>
         </div>
-      ))}
+      )))}
     </div>
   );
 }

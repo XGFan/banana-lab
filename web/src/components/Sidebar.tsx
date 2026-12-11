@@ -7,6 +7,7 @@ import { secondaryButtonClass, smallQuietButtonClass } from '../lib/buttonStyles
 const PAGE_SIZE = 30;
 const SCROLL_THRESHOLD = 200;
 const UNDO_TIMEOUT_MS = 5000;
+const MAX_NOTICES = 3;
 
 type PromptCache = {
   items: PromptNode[];
@@ -17,16 +18,46 @@ type PromptCache = {
   error?: string;
 };
 
-// 归档可撤销，所以直接执行，并在原位置留一行「已归档 · 撤销」。
+// 归档可撤销，所以直接执行，并在原位置留一行「已归档 · 撤销」。每个节点一行、各自计时，最多同时留 3 行。
 type ArchivedNotice = {
   node: PromptNode;
   mode: PromptMode;
+  // Row position among the displayed rows (items and notices), so the notice takes the item's row.
   index: number;
   status: 'archived' | 'restoring' | 'error';
   message?: string;
   // The archive PATCH; undo waits for it before restoring.
   request?: Promise<unknown>;
+  // When the 撤销 offer ends.
+  expiresAt: number;
 };
+
+type Row = { item: PromptNode } | { notice: ArchivedNotice };
+
+// Notices sit at their recorded rows; items fill the other rows in list order.
+function layoutRows(items: PromptNode[], notices: ArchivedNotice[]): Row[] {
+  const rows: Row[] = items.map((item) => ({ item }));
+  [...notices]
+    .sort((a, b) => a.index - b.index)
+    .forEach((notice) => rows.splice(Math.min(notice.index, rows.length), 0, { notice }));
+  return rows;
+}
+
+// A row was added (delta 1) or removed (delta -1) at `at`: the notices below it in the same list move with it.
+function shiftBelow(notices: ArchivedNotice[], at: ArchivedNotice, delta: number): ArchivedNotice[] {
+  return notices.map((n) => (n.mode === at.mode && n.index > at.index ? { ...n, index: n.index + delta } : n));
+}
+
+// Removes a notice together with its row.
+function dropNotice(notices: ArchivedNotice[], nodeId: string): ArchivedNotice[] {
+  const notice = notices.find((n) => n.node.id === nodeId);
+  if (!notice) return notices;
+  return shiftBelow(notices.filter((n) => n !== notice), notice, -1);
+}
+
+function updateNotice(notices: ArchivedNotice[], nodeId: string, patch: Partial<ArchivedNotice>): ArchivedNotice[] {
+  return notices.map((n) => (n.node.id === nodeId ? { ...n, ...patch } : n));
+}
 
 // Same order as GET /api/prompts: pinned first, then last_used_at and created_at, newest first.
 function listsBefore(a: PromptNode, b: PromptNode): boolean {
@@ -57,7 +88,7 @@ export function Sidebar() {
     img2img: { ...emptyCache },
   });
 
-  const [archivedNotice, setArchivedNotice] = useState<ArchivedNotice | null>(null);
+  const [archivedNotices, setArchivedNotices] = useState<ArchivedNotice[]>([]);
 
   const promptsRef = useRef(promptsByMode);
   const loadingMapRef = useRef<Record<PromptMode, boolean>>({ txt2img: false, img2img: false });
@@ -164,13 +195,16 @@ export function Sidebar() {
   }, []);
 
   useEffect(() => {
-    if (archivedNotice?.status !== 'archived') return;
-    const timer = window.setTimeout(() => setArchivedNotice(null), UNDO_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [archivedNotice]);
+    const timers = archivedNotices
+      .filter((notice) => notice.status === 'archived')
+      .map((notice) =>
+        window.setTimeout(() => setArchivedNotices((prev) => dropNotice(prev, notice.node.id)), notice.expiresAt - Date.now()),
+      );
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [archivedNotices]);
 
   const handleRename = useCallback(async (id: string, newTitle: string) => {
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     setPromptsByMode((prev) => {
       const modeCache = prev[mode];
       const newItems = modeCache.items.map((item) => 
@@ -192,11 +226,18 @@ export function Sidebar() {
 
   const handleArchive = useCallback(async (id: string) => {
     const items = promptsRef.current[mode].items;
-    const index = items.findIndex((item) => item.id === id);
-    if (index < 0) return;
+    const node = items.find((item) => item.id === id);
+    if (!node) return;
     const request = api.updatePrompt(id, { archived: true });
-    const notice: ArchivedNotice = { node: items[index], mode, index, status: 'archived', request };
-    setArchivedNotice(notice);
+    const expiresAt = Date.now() + UNDO_TIMEOUT_MS;
+    setArchivedNotices((prev) => {
+      // An earlier notice for this node (a failed archive) gives way to the new one.
+      const others = dropNotice(prev, id);
+      const index = layoutRows(items, others.filter((n) => n.mode === mode)).findIndex((row) => 'item' in row && row.item.id === id);
+      let next = [...others, { node, mode, index, status: 'archived' as const, request, expiresAt }];
+      while (next.length > MAX_NOTICES) next = dropNotice(next, next[0].node.id);
+      return next;
+    });
 
     setPromptsByMode((prev) => {
       const modeCache = prev[mode];
@@ -215,15 +256,20 @@ export function Sidebar() {
       await request;
     } catch (error) {
       console.error('Archive failed', error);
-      setArchivedNotice({ ...notice, status: 'error', message: `归档失败：${error instanceof Error ? error.message : String(error)}` });
+      const message = `归档失败：${error instanceof Error ? error.message : String(error)}`;
+      // The reloaded list brings the item back, right below its notice.
+      setArchivedNotices((prev) => {
+        const notice = prev.find((n) => n.node.id === id);
+        return notice ? shiftBelow(updateNotice(prev, id, { status: 'error', message }), notice, 1) : prev;
+      });
       reloadPrompts(mode);
     }
   }, [mode, activeNodeId, navigate, reloadPrompts]);
 
-  const handleUndoArchive = useCallback(async () => {
-    if (!archivedNotice || archivedNotice.status !== 'archived') return;
-    const notice = archivedNotice;
-    setArchivedNotice({ ...notice, status: 'restoring' });
+  const handleUndoArchive = useCallback(async (notice: ArchivedNotice) => {
+    if (notice.status !== 'archived') return;
+    const id = notice.node.id;
+    setArchivedNotices((prev) => updateNotice(prev, id, { status: 'restoring' }));
 
     // The archive request may still be in flight; restore only after it lands. If it failed,
     // handleArchive already reports 归档失败 and reloads the list, so there is nothing to undo.
@@ -247,16 +293,17 @@ export function Sidebar() {
           [notice.mode]: { ...modeCache, items: newItems }
         };
       });
-      // Another node may have been archived meanwhile; keep its notice.
-      setArchivedNotice((current) => (current?.node.id === notice.node.id ? null : current));
+      // The restored item takes the notice's row, so the other notices stay where they are.
+      setArchivedNotices((prev) => prev.filter((n) => n.node.id !== id));
     } catch (error) {
       console.error('Undo archive failed', error);
-      setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${error instanceof Error ? error.message : String(error)}` });
+      const message = `撤销失败：${error instanceof Error ? error.message : String(error)}`;
+      setArchivedNotices((prev) => updateNotice(prev, id, { status: 'error', message }));
     }
-  }, [archivedNotice]);
+  }, []);
 
   const handlePin = useCallback(async (id: string, pinned: boolean) => {
-    setArchivedNotice(null);
+    setArchivedNotices([]);
     try {
       await api.updatePrompt(id, { pinned });
       reloadPrompts(mode);
@@ -279,36 +326,42 @@ export function Sidebar() {
       );
     }
 
-    const rows = currentState.items.map((promptNode) => {
-      const isActive = promptNode.id === activeNodeId;
+    const notices = archivedNotices.filter((notice) => notice.mode === mode);
+    const rows = layoutRows(currentState.items, notices).map((row) => {
+      if ('item' in row) {
+        const promptNode = row.item;
+        const isActive = promptNode.id === activeNodeId;
+        return (
+          <SidebarItem
+            key={promptNode.id}
+            node={promptNode}
+            isActive={isActive}
+            onNavigate={(id) => {
+              const params = new URLSearchParams({ node_id: id });
+              navigate(`/${promptNode.mode}?${params.toString()}`);
+            }}
+            onRename={handleRename}
+            onArchive={handleArchive}
+            onPin={handlePin}
+          />
+        );
+      }
+      const { notice } = row;
       return (
-        <SidebarItem
-          key={promptNode.id}
-          node={promptNode}
-          isActive={isActive}
-          onNavigate={(id) => {
-            const params = new URLSearchParams({ node_id: id });
-            navigate(`/${promptNode.mode}?${params.toString()}`);
-          }}
-          onRename={handleRename}
-          onArchive={handleArchive}
-          onPin={handlePin}
-        />
-      );
-    });
-    if (archivedNotice && archivedNotice.mode === mode) {
-      rows.splice(
-        Math.min(archivedNotice.index, rows.length),
-        0,
         <div
-          key="archived-notice"
+          key={`archived-notice-${notice.node.id}`}
           data-testid="sidebar-archived-notice"
+          data-node-id={notice.node.id}
           className="flex min-h-(--joy-row) items-center gap-1.5 px-2.5 text-joy-muted"
         >
-          {archivedNotice.status === 'error' ? (
+          {notice.status === 'error' ? (
             <>
-              <p role="alert" className="min-w-0 flex-1 py-1.5 text-joy-err-text break-words">{archivedNotice.message}</p>
-              <button type="button" onClick={() => setArchivedNotice(null)} className={smallQuietButtonClass}>
+              <p role="alert" className="min-w-0 flex-1 py-1.5 text-joy-err-text break-words">{notice.message}</p>
+              <button
+                type="button"
+                onClick={() => setArchivedNotices((prev) => dropNotice(prev, notice.node.id))}
+                className={smallQuietButtonClass}
+              >
                 关闭
               </button>
             </>
@@ -319,17 +372,17 @@ export function Sidebar() {
               <button
                 type="button"
                 data-testid="sidebar-undo-archive"
-                onClick={handleUndoArchive}
-                disabled={archivedNotice.status === 'restoring'}
+                onClick={() => handleUndoArchive(notice)}
+                disabled={notice.status === 'restoring'}
                 className="rounded-sm font-medium text-joy-accent-text underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {archivedNotice.status === 'restoring' ? '撤销中…' : '撤销'}
+                {notice.status === 'restoring' ? '撤销中…' : '撤销'}
               </button>
             </>
           )}
-        </div>,
+        </div>
       );
-    }
+    });
 
     return (
       <div className="space-y-0.5 pb-20">
@@ -342,7 +395,7 @@ export function Sidebar() {
         ) : null}
       </div>
     );
-  }, [activeNodeId, archivedNotice, currentState, handleArchive, handlePin, handleRename, handleUndoArchive, mode, navigate]);
+  }, [activeNodeId, archivedNotices, currentState, handleArchive, handlePin, handleRename, handleUndoArchive, mode, navigate]);
 
   return (
     <nav className="h-screen w-(--joy-sidebar) flex flex-col bg-joy-bg-subtle border-r border-joy-border">

@@ -8,6 +8,8 @@ import {
 
 interface InlineConfirmProps {
   confirmLabel: string;
+  // 确认按钮文案写短时（如窄卡片里只写「Delete」），用它给出完整的 title 与 aria-label。
+  confirmTitle?: string;
   cancelLabel: string;
   onConfirm: () => void;
   // 点原按钮、进入确认时调用（比如清掉上一次的错误）。
@@ -33,6 +35,7 @@ interface InlineConfirmProps {
 // 两个按钮在 mousedown 时不抢焦点，鼠标点击时焦点留在「取消」上，不会被当成焦点移出。
 export function InlineConfirm({
   confirmLabel,
+  confirmTitle,
   cancelLabel,
   onConfirm,
   onStart,
@@ -93,6 +96,8 @@ export function InlineConfirm({
       type="button"
       data-testid={testId ? `${testId}-confirm` : undefined}
       className={small ? smallDangerSolidButtonClass : dangerSolidButtonClass}
+      title={confirmTitle}
+      aria-label={confirmTitle}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => {
         setConfirming(false);
