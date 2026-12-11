@@ -58,7 +58,7 @@ export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-joy-overlay"
       onClick={onClose}
       data-testid="preview-modal-mask"
     >
@@ -69,7 +69,7 @@ export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
         <img
           src={imageUrl(image)}
           alt="Preview"
-          className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
+          className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-(--joy-shadow-dialog)"
           data-testid="preview-image"
           onLoad={e => {
             const width = e.currentTarget.naturalWidth;
@@ -82,7 +82,7 @@ export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
           }}
           onError={() => setImageDimensions(null)}
         />
-        <div className="absolute bottom-3 right-3 px-3 py-2 rounded-lg bg-black/55 backdrop-blur-sm text-white/95 text-xs leading-5 shadow-lg border border-white/10">
+        <div className="absolute bottom-3 right-3 px-3 py-2 rounded-md bg-joy-surface text-joy-fg-secondary text-xs leading-5 tabular-nums shadow-(--joy-shadow-popover)">
           <div>尺寸：{formatSize(imageDimensions)}</div>
           <div>比例：{formatRatio(imageDimensions)}</div>
           <div>生成时间：{formatGeneratedTime(image)}</div>
@@ -90,10 +90,10 @@ export function ImagePreviewModal({ image, onClose }: ImagePreviewModalProps) {
         <button
             type="button"
             onClick={onClose}
-            className="absolute -top-10 right-0 text-white/70 hover:text-white transition-colors bg-transparent border-0 p-1 hover:bg-white/10 rounded-full"
+            className="absolute -top-10 right-0 inline-flex size-(--joy-control) items-center justify-center rounded-md bg-joy-surface text-joy-muted shadow-(--joy-shadow-popover) transition-colors hover:text-joy-fg"
             aria-label="Close preview"
         >
-             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                <line x1="18" y1="6" x2="6" y2="18"></line>
                <line x1="6" y1="6" x2="18" y2="18"></line>
              </svg>

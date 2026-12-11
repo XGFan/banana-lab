@@ -7,7 +7,7 @@ import { ModelSelector } from '../components/ModelSelector';
 import { ParamPanel } from '../components/ParamPanel';
 import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
-import { generateButtonClass } from '../lib/buttonStyles';
+import { generateButtonClass, primaryButtonClass, quietButtonClass, secondaryButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
 import '@xgfan/prompt-editor/style.css';
 import { toSdkValue, collectionToPlainPrompt, collectionFromPlainPrompt, snippetsFromLibrary, libraryFromSnippets } from '../lib/promptEditor/adapter';
@@ -505,7 +505,7 @@ export function Img2ImgPage() {
     : generatedImages.map(img => ({ ...img, resultId: undefined }));
 
   return (
-    <div className="flex flex-col h-full w-full bg-slate-50 text-slate-900 font-sans">
+    <div className="flex flex-col h-full w-full bg-joy-bg-subtle text-joy-fg">
       <input
         type="file"
         ref={fileInputRef}
@@ -521,8 +521,8 @@ export function Img2ImgPage() {
       />
 
       {isModalOpen && sdkValue && (
-        <div data-testid="sdk-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-xl w-[90vw] h-[80vh] flex flex-col overflow-hidden">
+        <div data-testid="sdk-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center bg-joy-overlay">
+          <div className="bg-joy-surface rounded-xl shadow-(--joy-shadow-dialog) w-[90vw] h-[80vh] flex flex-col overflow-hidden">
               <PromptEditorSDK
                 ref={sdkRef}
                 value={sdkValue}
@@ -532,15 +532,15 @@ export function Img2ImgPage() {
                 onCancel={() => setIsModalOpen(false)}
                 readOnly={isReadOnly}
               />
-             <div className="p-4 border-t border-slate-200 flex justify-between items-center gap-2 bg-slate-50">
-                <div className="flex-1 text-sm text-red-600 font-medium px-2">
+             <div className="px-4 py-3 border-t border-joy-border flex justify-between items-center gap-2 bg-joy-bg-subtle">
+                <div className="flex-1 text-joy-err-text px-2">
                     {saveError && <span data-testid="sdk-save-error">{saveError}</span>}
                 </div>
                 <div className="flex gap-2">
                     <button
                         type="button"
                         onClick={() => setIsModalOpen(false)}
-                        className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                        className={quietButtonClass}
                     >
                         {isReadOnly ? 'Close' : 'Cancel'}
                     </button>
@@ -549,7 +549,7 @@ export function Img2ImgPage() {
                             type="button"
                             data-testid="sdk-save-btn"
                             onClick={handleSaveClick}
-                            className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm"
+                            className={primaryButtonClass}
                         >
                             Save Changes
                         </button>
@@ -559,14 +559,14 @@ export function Img2ImgPage() {
                     <div className="absolute bottom-4 left-4 flex gap-2">
                         <input 
                             data-testid="e2e-sdk-prompt" 
-                            className="border border-slate-300 rounded px-2 py-1 text-xs"
+                            className="h-(--joy-control-sm) border border-joy-border-strong bg-joy-surface text-joy-fg rounded-sm px-2 text-xs"
                             placeholder="E2E Prompt"
                             onChange={(e) => handleE2eApply(e.target.value)}
                         />
                         <button
                             type="button"
                             data-testid="e2e-sdk-apply"
-                            className="bg-gray-200 px-2 py-1 text-xs rounded"
+                            className="h-(--joy-control-sm) bg-joy-hover text-joy-fg-secondary px-2 text-xs rounded-sm"
                             onClick={() => {}} 
                         >
                             Apply
@@ -581,10 +581,10 @@ export function Img2ImgPage() {
 
 
       {showDeleteNodeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-lg font-bold text-slate-900 mb-2">Delete Prompt Node</h3>
-            <p className="text-slate-600 text-sm mb-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-joy-overlay">
+          <div className="bg-joy-surface rounded-xl shadow-(--joy-shadow-dialog) max-w-md w-full p-5">
+            <h3 className="text-(length:--joy-title) leading-(--joy-title-leading) font-semibold text-joy-fg mb-2">Delete Prompt Node</h3>
+            <p className="text-joy-fg-secondary text-md mb-6">
               How would you like to delete this prompt node?
             </p>
             
@@ -593,16 +593,16 @@ export function Img2ImgPage() {
                 type="button"
                 data-testid="delete-mode-a"
                 onClick={() => handleDeleteNode('A')}
-                className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50 transition-colors text-left group"
+                className="flex items-start gap-3 p-3 rounded-lg border border-joy-border hover:border-joy-err hover:bg-joy-err-soft transition-colors text-left group"
               >
-                <div className="p-2 bg-red-100 text-red-600 rounded-md group-hover:bg-red-200">
+                <div className="p-2 bg-joy-err-soft text-joy-err-text rounded-md">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                   </svg>
                 </div>
                 <div>
-                  <div className="font-semibold text-slate-900 group-hover:text-red-700">Soft Delete (Mode A)</div>
-                  <div className="text-xs text-slate-500 mt-1">Remove from result list. Images remain in storage.</div>
+                  <div className="font-semibold text-joy-fg group-hover:text-joy-err-text">Soft Delete (Mode A)</div>
+                  <div className="text-xs text-joy-muted mt-1">Remove from result list. Images remain in storage.</div>
                 </div>
               </button>
 
@@ -610,16 +610,16 @@ export function Img2ImgPage() {
                 type="button"
                 data-testid="delete-mode-b"
                 onClick={() => handleDeleteNode('B')}
-                className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 hover:border-amber-300 hover:bg-amber-50 transition-colors text-left group"
+                className="flex items-start gap-3 p-3 rounded-lg border border-joy-border hover:border-joy-warn hover:bg-joy-warn-soft transition-colors text-left group"
               >
-                <div className="p-2 bg-amber-100 text-amber-600 rounded-md group-hover:bg-amber-200">
+                <div className="p-2 bg-joy-warn-soft text-joy-warn-text rounded-md">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z" />
                   </svg>
                 </div>
                 <div>
-                  <div className="font-semibold text-slate-900 group-hover:text-amber-700">Archive (Mode B)</div>
-                  <div className="text-xs text-slate-500 mt-1">Move to global archive. Hidden from session view.</div>
+                  <div className="font-semibold text-joy-fg group-hover:text-joy-warn-text">Archive (Mode B)</div>
+                  <div className="text-xs text-joy-muted mt-1">Move to global archive. Hidden from session view.</div>
                 </div>
               </button>
             </div>
@@ -628,7 +628,7 @@ export function Img2ImgPage() {
               <button
                 type="button"
                 onClick={() => setShowDeleteNodeModal(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                className={quietButtonClass}
               >
                 Cancel
               </button>
@@ -662,17 +662,17 @@ export function Img2ImgPage() {
         hasMore={libraryHasMore}
       />
 
-      <div className="px-6 py-3 border-b border-slate-200 flex items-center space-x-2 text-sm text-slate-500" data-testid="breadcrumbs">
-        <span className="hover:text-slate-700 cursor-pointer transition-colors">Home</span>
+      <div className="shrink-0 h-(--joy-header) px-6 border-b border-joy-border flex items-center space-x-2 text-joy-muted bg-joy-bg" data-testid="breadcrumbs">
+        <span className="hover:text-joy-fg cursor-pointer transition-colors">Home</span>
         <span>/</span>
-        <span className="text-slate-700 font-medium">Image to Image</span>
+        <span className="text-joy-fg font-medium">Image to Image</span>
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">
         <div className="max-w-6xl mx-auto flex flex-col gap-8">
           
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
+            <div className="bg-joy-err-soft border border-joy-err text-joy-err-text px-3 py-2 rounded-md">
               {error}
             </div>
           )}
@@ -680,7 +680,7 @@ export function Img2ImgPage() {
           <div className="grid grid-cols-2 gap-6">
             
             <div className="flex flex-col gap-2">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <label className="text-xs font-semibold uppercase tracking-wider text-joy-muted">
                   Reference Images ({sourceImages.length}/5)
               </label>
               
@@ -688,7 +688,7 @@ export function Img2ImgPage() {
                   {sourceImages.map((img, idx) => (
                       <div 
                         key={img.id + idx} 
-                        className="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-white group shadow-sm"
+                        className="relative aspect-square rounded-lg overflow-hidden border border-joy-border bg-joy-surface group"
                         data-testid="reference-image"
                       >
                           <img 
@@ -696,14 +696,14 @@ export function Img2ImgPage() {
                             alt={`ref-img-${idx+1}`} 
                             className="w-full h-full object-cover"
                           />
-                          <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <div className="absolute inset-0 bg-joy-overlay opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center">
                               <button
                                 data-testid="delete-ref-image"
                                 onClick={() => handleRemoveImage(img.id)}
-                                className="bg-red-500 hover:bg-red-600 text-white p-2 rounded-full transition-transform hover:scale-110 shadow-lg"
+                                className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface border border-joy-err text-joy-err hover:border-joy-err-fill hover:bg-joy-err-fill hover:text-joy-on-err rounded-md transition-colors"
                                 title="Remove image"
                               >
-                                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                               </button>
                           </div>
                       </div>
@@ -712,18 +712,18 @@ export function Img2ImgPage() {
                   {sourceImages.length < 5 && (
                       <div 
                         data-testid="upload-card"
-                        className="aspect-square rounded-xl border-2 border-dashed border-slate-300 hover:border-indigo-400 hover:bg-slate-50 transition-all flex flex-col items-center justify-center cursor-pointer gap-2 group bg-white/50"
+                        className="aspect-square rounded-lg border border-dashed border-joy-border-strong hover:bg-joy-hover transition-colors flex flex-col items-center justify-center cursor-pointer gap-2 group"
                       >
                           <div className="flex flex-col gap-2 items-center w-full px-4">
                               <button 
                                 onClick={handleUploadClick}
-                                className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 shadow-sm hover:text-indigo-600 hover:border-indigo-200 transition-colors"
+                                className={`w-full ${secondaryButtonClass}`}
                               >
                                   Upload
                               </button>
                               <button 
                                 onClick={() => setLibraryOpen(true)}
-                                className="w-full py-2 px-3 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 shadow-sm hover:text-indigo-600 hover:border-indigo-200 transition-colors"
+                                className={`w-full ${secondaryButtonClass}`}
                               >
                                   Library
                               </button>
@@ -736,13 +736,13 @@ export function Img2ImgPage() {
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-2 h-full">
                 <div className="flex justify-between items-center">
-                   <label htmlFor="prompt-input" className="text-xs font-bold uppercase tracking-wider text-slate-500">Prompt</label>
+                   <label htmlFor="prompt-input" className="text-xs font-semibold uppercase tracking-wider text-joy-muted">Prompt</label>
                    {currentNodeId && (
                      <button
                        type="button"
                        data-testid="prompt-delete-button"
                        onClick={() => setShowDeleteNodeModal(true)}
-                       className="text-slate-400 hover:text-red-500 transition-colors p-1 rounded hover:bg-red-50"
+                       className="inline-flex size-(--joy-control-sm) items-center justify-center text-joy-muted hover:text-joy-err-text transition-colors rounded-md hover:bg-joy-err-soft"
                        title="Delete Prompt Node"
                      >
                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
@@ -757,16 +757,16 @@ export function Img2ImgPage() {
                     data-testid="prompt"
                     value={prompt}
                     readOnly
-                    className="flex-1 w-full bg-white border border-slate-200 rounded-lg p-5 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent min-h-[160px] resize-none text-lg leading-relaxed shadow-sm cursor-default"
+                    className="flex-1 w-full bg-joy-surface border border-joy-border-strong rounded-md px-3 py-2 text-joy-fg placeholder:text-joy-faint focus-visible:border-joy-accent min-h-40 resize-none text-(length:--joy-input-font) leading-(--joy-text-md-leading) cursor-default"
                     placeholder="Describe how you want to transform the reference image..."
                   />
-                   <div className="absolute top-2 right-2 flex gap-1 transition-all opacity-0 group-hover/prompt:opacity-100 [@media(hover:none)]:opacity-100">
+                   <div className="absolute top-2 right-2 flex gap-1 transition-opacity opacity-0 group-hover/prompt:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                     {currentNodeId && generatedImages.length > 0 && (
                        <button 
                          type="button"
                          data-testid="view-prompt-btn"
                          onClick={() => handleOpenEditor({ readOnly: true })}
-                         className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                         className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                          title="View Prompt Details"
                          disabled={isGenerating}
                        >
@@ -780,7 +780,7 @@ export function Img2ImgPage() {
                          type="button"
                          data-testid="fork-prompt-btn"
                          onClick={handleFork}
-                         className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                         className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                          title="Fork Prompt"
                          disabled={isGenerating}
                        >
@@ -797,7 +797,7 @@ export function Img2ImgPage() {
                        type="button"
                        data-testid="edit-prompt-btn"
                        onClick={() => handleOpenEditor()}
-                       className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                       className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                        title="Open Prompt Editor"
                        disabled={isGenerating}
                      >
@@ -824,7 +824,7 @@ export function Img2ImgPage() {
                   disabled={isGenerating}
                 />
                 {fieldErrors.length > 0 && (
-                  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+                  <div className="text-joy-err-text bg-joy-err-soft border border-joy-err rounded-md px-3 py-2">
                     {fieldErrors[0].message}
                   </div>
                 )}
@@ -835,7 +835,7 @@ export function Img2ImgPage() {
                   data-testid="generate"
                   onClick={handleGenerate}
                   disabled={isGenerating}
-                  className={`w-full py-4 px-6 rounded-lg text-lg tracking-wide ${generateButtonClass} ${isGenerating ? 'cursor-not-allowed text-slate-400' : ''}`}
+                  className={`w-full ${generateButtonClass}`}
                 >
                   {isGenerating ? 'Generating...' : 'Generate'}
                 </button>
@@ -845,16 +845,16 @@ export function Img2ImgPage() {
           </div>
 
           <div className="flex flex-col gap-3">
-             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Results</h2>
+             <h2 className="text-xs font-semibold uppercase tracking-wider text-joy-muted">Results</h2>
              <div 
                data-testid="result-grid"
-               className={`grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 min-h-[300px] bg-slate-50 border-2 border-dashed border-slate-200 rounded-xl p-4
+               className={`grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 min-h-[300px] border border-dashed border-joy-border-strong rounded-lg p-4
                  ${displayItems.length === 0 ? 'flex flex-col items-center justify-center' : ''}`}
              >
                 {displayItems.length === 0 ? (
                   <>
-                    <div className="text-5xl mb-3 opacity-30 grayscale">🖼️</div>
-                    <p className="text-sm font-medium opacity-60 text-slate-500">No transformations generated yet</p>
+                    <p className="text-joy-muted">No transformations generated yet</p>
+                    <p className="mt-1 text-xs text-joy-muted">Add reference images and a prompt, then hit Generate</p>
                   </>
                 ) : (
                   displayItems.map(img => (
@@ -863,7 +863,7 @@ export function Img2ImgPage() {
                         className="relative group aspect-square"
                     >
                         <div
-                            className="w-full h-full rounded-lg overflow-hidden bg-slate-100 shadow-md transition-all hover:scale-[1.02] cursor-zoom-in"
+                            className="w-full h-full rounded-lg overflow-hidden bg-joy-surface border border-joy-border transition-colors hover:border-joy-border-strong cursor-zoom-in"
                             onClick={() => setPreviewImage(img)}
                         >
                           <img 
@@ -878,7 +878,7 @@ export function Img2ImgPage() {
                              type="button"
                              data-testid={`result-delete-button-${img.resultId}`}
                              onClick={(e) => handleDeleteResult(img.resultId!, e)}
-                             className="absolute top-2 right-2 p-1.5 bg-white/90 hover:bg-red-50 text-slate-400 hover:text-red-500 rounded-lg opacity-0 group-hover:opacity-100 transition-all shadow-sm z-10 backdrop-blur-sm"
+                             className="absolute top-2 right-2 inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-err-soft text-joy-muted hover:text-joy-err-text border border-joy-border-strong rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-[opacity,color,background-color] z-10"
                              title="Delete Result"
                            >
                              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4" aria-hidden="true">

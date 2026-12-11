@@ -1,51 +1,44 @@
 @import "tailwindcss";
+@import "./styles/joy/tokens.css";
+@import "./styles/joy/shadcn.css";
 
-:root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
-  font-weight: 400;
+@layer base {
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--joy-bg);
+    color: var(--joy-fg);
+    font-family: var(--joy-font-sans);
+    font-size: var(--joy-text-sm);
+    line-height: var(--joy-text-sm-leading);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-  color-scheme: light;
-  color: #213547;
-  background-color: #ffffff;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  :focus-visible {
+    outline: 2px solid var(--joy-focus);
+    outline-offset: 1px;
+  }
 }
 
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover {
-  color: #747bff;
-}
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  display: block;
-}
-
-button:not([class]) {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  background-color: #f9f9f9;
-  cursor: pointer;
-  transition: border-color 0.25s;
-}
-button:not([class]):hover {
-  border-color: #646cff;
-  background-color: #f9f9f9;
-}
-button:not([class]):focus,
-button:not([class]):focus-visible {
-  outline: 4px auto -webkit-focus-ring-color;
+/* @xyflow/react 画布：背景、网格点、连线、手柄、框选与缩放控件走 joy 变量 */
+.react-flow {
+  --xy-background-color: var(--joy-bg-subtle);
+  --xy-background-pattern-color: var(--joy-border-strong);
+  --xy-edge-stroke: var(--joy-border-strong);
+  --xy-edge-stroke-selected: var(--joy-accent);
+  --xy-connectionline-stroke: var(--joy-border-strong);
+  --xy-handle-background-color: var(--joy-border-strong);
+  --xy-handle-border-color: var(--joy-surface);
+  --xy-selection-background-color: var(--joy-accent-soft);
+  --xy-selection-border: 1px dotted var(--joy-accent);
+  --xy-controls-button-background-color: var(--joy-surface);
+  --xy-controls-button-background-color-hover: var(--joy-hover);
+  --xy-controls-button-color: var(--joy-fg-secondary);
+  --xy-controls-button-color-hover: var(--joy-fg);
+  --xy-controls-button-border-color: var(--joy-border);
+  --xy-controls-box-shadow: var(--joy-shadow-popover);
+  --xy-attribution-background-color: var(--joy-bg-subtle);
+  --xy-edge-label-background-color: var(--joy-surface);
+  --xy-edge-label-color: var(--joy-fg-secondary);
 }

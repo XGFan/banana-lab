@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 
 import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type PromptMode, type PromptNode } from '../lib/api';
 import { SidebarItem } from './sidebar/SidebarItem';
+import { secondaryButtonClass } from '../lib/buttonStyles';
 
 const PAGE_SIZE = 30;
 const SCROLL_THRESHOLD = 200;
@@ -197,11 +198,16 @@ export function Sidebar() {
 
   const listContent = useMemo(() => {
     if (!currentState.initialized && currentState.loading) {
-      return <div className="mt-8 text-center text-sm text-slate-400">加载中…</div>;
+      return <div className="mt-8 text-center text-joy-muted">加载中…</div>;
     }
 
     if (currentState.initialized && !currentState.loading && currentState.items.length === 0) {
-      return <div className="mt-8 text-center text-sm text-slate-400">暂无节点</div>;
+      return (
+        <div className="mt-8 flex flex-col gap-1 text-center text-joy-muted">
+          <p>暂无节点</p>
+          <p className="text-xs">点「新建节点」开始创建</p>
+        </div>
+      );
     }
 
     return (
@@ -224,25 +230,25 @@ export function Sidebar() {
           );
         })}
         {currentState.loading && currentState.items.length > 0 ? (
-          <div className="py-3 text-center text-xs text-slate-400">加载中…</div>
+          <div className="py-3 text-center text-xs text-joy-muted">加载中…</div>
         ) : null}
         {currentState.error ? (
-          <div className="py-2 text-center text-xs text-rose-500">{currentState.error}</div>
+          <div className="py-2 text-center text-xs text-joy-err-text">{currentState.error}</div>
         ) : null}
       </div>
     );
   }, [activeNodeId, currentState, handleArchive, handlePin, handleRename, navigate]);
 
   return (
-    <nav className="h-screen w-64 flex flex-col bg-slate-50 border-r border-slate-200 font-sans">
-      <div className="h-16 flex items-center px-5 shrink-0" data-testid="sidebar-logo">
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Banana Lab<span className="text-yellow-500">.</span>
+    <nav className="h-screen w-(--joy-sidebar) flex flex-col bg-joy-bg-subtle border-r border-joy-border">
+      <div className="h-(--joy-header) flex items-center px-4 shrink-0" data-testid="sidebar-logo">
+        <h1 className="font-semibold text-joy-fg">
+          Banana Lab<span className="text-joy-accent">.</span>
         </h1>
       </div>
 
       <div className="px-3 shrink-0 select-none">
-        <div className="w-full bg-slate-100 p-1 rounded-lg grid grid-cols-2 gap-1">
+        <div className="w-full bg-joy-hover p-0.5 rounded-md grid grid-cols-2 gap-0.5">
           <TabLink to="/txt2img" testId="tab-txt2img" icon={<TextIcon className="w-4 h-4" />} label="文生图" />
           <TabLink to="/img2img" testId="tab-img2img" icon={<ImageIcon className="w-4 h-4" />} label="图文生图" />
         </div>
@@ -253,7 +259,7 @@ export function Sidebar() {
           type="button"
           data-testid="new-node-btn"
           onClick={() => navigate(`/${mode}?action=new`)}
-          className="w-full flex items-center justify-center gap-2 bg-white text-slate-900 border border-slate-200 hover:bg-slate-50 text-sm font-medium py-2.5 px-4 rounded-lg transition-colors shadow-sm active:scale-[0.98]"
+          className={`w-full ${secondaryButtonClass}`}
         >
           <PlusIcon className="w-4 h-4" />
           新建节点
@@ -261,19 +267,19 @@ export function Sidebar() {
       </div>
 
       <div className="px-4 py-2 flex items-center justify-between shrink-0">
-        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">最近节点</span>
+        <span className="text-xs font-medium text-joy-muted">最近节点</span>
         <div className="flex gap-3">
           <NavLink
             to="/archive"
             data-testid="archive-link"
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+            className="text-xs font-medium text-joy-muted hover:text-joy-fg transition-colors"
           >
             归档
           </NavLink>
           <NavLink
             to="/prompts"
             data-testid="manage-prompts-btn"
-            className="text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors"
+            className="text-xs font-medium text-joy-muted hover:text-joy-fg transition-colors"
           >
             管理
           </NavLink>
@@ -293,16 +299,16 @@ function TabLink({ to, testId, icon, label }: { to: string; testId: string; icon
       to={to}
       data-testid={testId}
       className={({ isActive }) =>
-        `w-full flex items-center justify-center gap-2 py-2 text-sm font-medium rounded-md transition-all ${
+        `w-full h-(--joy-control-sm) flex items-center justify-center gap-1.5 font-medium rounded-sm border transition-colors ${
           isActive
-            ? 'bg-white text-slate-900 shadow-sm'
-            : 'text-slate-500 hover:text-slate-900 hover:bg-white/60'
+            ? 'border-joy-border-strong bg-joy-surface text-joy-fg'
+            : 'border-transparent text-joy-muted hover:text-joy-fg'
         }`
       }
     >
       {({ isActive }) => (
         <>
-          <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>{icon}</span>
+          <span className={isActive ? 'text-joy-fg' : 'text-joy-muted'}>{icon}</span>
           {label}
         </>
       )}

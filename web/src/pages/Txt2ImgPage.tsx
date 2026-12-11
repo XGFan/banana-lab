@@ -7,7 +7,7 @@ import { ModelSelector } from '../components/ModelSelector';
 import { ParamPanel } from '../components/ParamPanel';
 import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
-import { generateButtonClass } from '../lib/buttonStyles';
+import { generateButtonClass, primaryButtonClass, quietButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
 import '@xgfan/prompt-editor/style.css';
 import { toSdkValue, collectionToPlainPrompt, collectionFromPlainPrompt, snippetsFromLibrary, libraryFromSnippets } from '../lib/promptEditor/adapter';
@@ -432,15 +432,15 @@ export function Txt2ImgPage() {
     : images.map(img => ({ ...img, resultId: undefined }));
 
   return (
-    <div className="flex flex-col h-full w-full bg-slate-50 text-slate-900 font-sans overflow-hidden">
+    <div className="flex flex-col h-full w-full bg-joy-bg-subtle text-joy-fg overflow-hidden">
         <ImagePreviewModal 
         image={previewImage} 
         onClose={() => setPreviewImage(null)} 
       />
 
       {isModalOpen && sdkValue && (
-        <div data-testid="sdk-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-xl w-[90vw] h-[80vh] flex flex-col overflow-hidden">
+        <div data-testid="sdk-modal-overlay" className="fixed inset-0 z-50 flex items-center justify-center bg-joy-overlay">
+          <div className="bg-joy-surface rounded-xl shadow-(--joy-shadow-dialog) w-[90vw] h-[80vh] flex flex-col overflow-hidden">
               <PromptEditorSDK
                 ref={sdkRef}
                 value={sdkValue}
@@ -450,15 +450,15 @@ export function Txt2ImgPage() {
                 onCancel={() => setIsModalOpen(false)}
                 readOnly={isReadOnly}
               />
-             <div className="p-4 border-t border-slate-200 flex justify-between items-center gap-2 bg-slate-50">
-                <div className="flex-1 text-sm text-red-600 font-medium px-2">
+             <div className="px-4 py-3 border-t border-joy-border flex justify-between items-center gap-2 bg-joy-bg-subtle">
+                <div className="flex-1 text-joy-err-text px-2">
                     {saveError && <span data-testid="sdk-save-error">{saveError}</span>}
                 </div>
                 <div className="flex gap-2">
                     <button
                         type="button"
                         onClick={() => setIsModalOpen(false)}
-                        className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                        className={quietButtonClass}
                     >
                         {isReadOnly ? 'Close' : 'Cancel'}
                     </button>
@@ -467,7 +467,7 @@ export function Txt2ImgPage() {
                             type="button"
                             data-testid="sdk-save-btn"
                             onClick={handleSaveClick}
-                            className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm"
+                            className={primaryButtonClass}
                         >
                             Save Changes
                         </button>
@@ -477,14 +477,14 @@ export function Txt2ImgPage() {
                     <div className="absolute bottom-4 left-4 flex gap-2">
                         <input 
                             data-testid="e2e-sdk-prompt" 
-                            className="border border-slate-300 rounded px-2 py-1 text-xs"
+                            className="h-(--joy-control-sm) border border-joy-border-strong bg-joy-surface text-joy-fg rounded-sm px-2 text-xs"
                             placeholder="E2E Prompt"
                             onChange={(e) => handleE2eApply(e.target.value)}
                         />
                         <button
                             type="button"
                             data-testid="e2e-sdk-apply"
-                            className="bg-gray-200 px-2 py-1 text-xs rounded"
+                            className="h-(--joy-control-sm) bg-joy-hover text-joy-fg-secondary px-2 text-xs rounded-sm"
                             onClick={() => {}} 
                         >
                             Apply
@@ -499,10 +499,10 @@ export function Txt2ImgPage() {
 
 
       {showDeleteNodeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-lg font-bold text-slate-900 mb-2">Delete Prompt Node</h3>
-            <p className="text-slate-600 text-sm mb-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-joy-overlay">
+          <div className="bg-joy-surface rounded-xl shadow-(--joy-shadow-dialog) max-w-md w-full p-5">
+            <h3 className="text-(length:--joy-title) leading-(--joy-title-leading) font-semibold text-joy-fg mb-2">Delete Prompt Node</h3>
+            <p className="text-joy-fg-secondary text-md mb-6">
               How would you like to delete this prompt node?
             </p>
             
@@ -511,16 +511,16 @@ export function Txt2ImgPage() {
                 type="button"
                 data-testid="delete-mode-a"
                 onClick={() => handleDeleteNode('A')}
-                className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 hover:border-red-300 hover:bg-red-50 transition-colors text-left group"
+                className="flex items-start gap-3 p-3 rounded-lg border border-joy-border hover:border-joy-err hover:bg-joy-err-soft transition-colors text-left group"
               >
-                <div className="p-2 bg-red-100 text-red-600 rounded-md group-hover:bg-red-200">
+                <div className="p-2 bg-joy-err-soft text-joy-err-text rounded-md">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                   </svg>
                 </div>
                 <div>
-                  <div className="font-semibold text-slate-900 group-hover:text-red-700">Soft Delete (Mode A)</div>
-                  <div className="text-xs text-slate-500 mt-1">Remove from result list. Images remain in storage.</div>
+                  <div className="font-semibold text-joy-fg group-hover:text-joy-err-text">Soft Delete (Mode A)</div>
+                  <div className="text-xs text-joy-muted mt-1">Remove from result list. Images remain in storage.</div>
                 </div>
               </button>
 
@@ -528,16 +528,16 @@ export function Txt2ImgPage() {
                 type="button"
                 data-testid="delete-mode-b"
                 onClick={() => handleDeleteNode('B')}
-                className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 hover:border-amber-300 hover:bg-amber-50 transition-colors text-left group"
+                className="flex items-start gap-3 p-3 rounded-lg border border-joy-border hover:border-joy-warn hover:bg-joy-warn-soft transition-colors text-left group"
               >
-                <div className="p-2 bg-amber-100 text-amber-600 rounded-md group-hover:bg-amber-200">
+                <div className="p-2 bg-joy-warn-soft text-joy-warn-text rounded-md">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z" />
                   </svg>
                 </div>
                 <div>
-                  <div className="font-semibold text-slate-900 group-hover:text-amber-700">Archive (Mode B)</div>
-                  <div className="text-xs text-slate-500 mt-1">Move to global archive. Hidden from session view.</div>
+                  <div className="font-semibold text-joy-fg group-hover:text-joy-warn-text">Archive (Mode B)</div>
+                  <div className="text-xs text-joy-muted mt-1">Move to global archive. Hidden from session view.</div>
                 </div>
               </button>
             </div>
@@ -546,7 +546,7 @@ export function Txt2ImgPage() {
               <button
                 type="button"
                 onClick={() => setShowDeleteNodeModal(false)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                className={quietButtonClass}
               >
                 Cancel
               </button>
@@ -555,26 +555,26 @@ export function Txt2ImgPage() {
         </div>
       )}
 
-      <div className="shrink-0 px-6 py-3 border-b border-slate-200 flex items-center space-x-2 text-sm text-slate-500 bg-white z-20" data-testid="breadcrumbs">
-        <span className="hover:text-slate-700 cursor-pointer transition-colors">Home</span>
+      <div className="shrink-0 h-(--joy-header) px-6 border-b border-joy-border flex items-center space-x-2 text-joy-muted bg-joy-bg z-20" data-testid="breadcrumbs">
+        <span className="hover:text-joy-fg cursor-pointer transition-colors">Home</span>
         <span>/</span>
-        <span className="text-slate-700 font-medium">Text to Image</span>
+        <span className="text-joy-fg font-medium">Text to Image</span>
       </div>
 
       <div className="flex-1 flex flex-col min-h-0">
           
-        <div className="shrink-0 p-6 bg-white border-b border-slate-200 shadow-sm z-10 h-[340px]">
+        <div className="shrink-0 p-6 bg-joy-bg border-b border-joy-border z-10 h-[340px]">
              <div className="max-w-6xl mx-auto h-full grid grid-cols-2 gap-8">
                  <div className="flex flex-col gap-2 min-h-0">
                     <div className="flex justify-between items-center">
                         <div className="flex items-center gap-2">
-                           <label htmlFor="prompt-input" className="text-xs font-bold uppercase tracking-wider text-slate-500">Prompt</label>
+                           <label htmlFor="prompt-input" className="text-xs font-semibold uppercase tracking-wider text-joy-muted">Prompt</label>
                            {currentNodeId && (
                              <button
                                type="button"
                                data-testid="prompt-delete-button"
                                onClick={() => setShowDeleteNodeModal(true)}
-                               className="text-slate-400 hover:text-red-500 transition-colors p-1 rounded hover:bg-red-50"
+                               className="inline-flex size-(--joy-control-sm) items-center justify-center text-joy-muted hover:text-joy-err-text transition-colors rounded-md hover:bg-joy-err-soft"
                                title="Delete Prompt Node"
                              >
                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
@@ -588,19 +588,19 @@ export function Txt2ImgPage() {
                         <textarea 
                             id="prompt-input"
                             data-testid="prompt"
-                            className="flex-1 w-full border border-slate-200 rounded-lg p-4 text-slate-900 placeholder-slate-400 focus:outline-none min-h-[160px] resize-none text-base shadow-inner bg-slate-100 cursor-default"
+                            className="flex-1 w-full border border-joy-border-strong rounded-md px-3 py-2 text-joy-fg placeholder:text-joy-faint focus-visible:border-joy-accent min-h-40 resize-none text-(length:--joy-input-font) leading-(--joy-text-md-leading) bg-joy-surface cursor-default"
                             placeholder="Prompt will appear here..."
                             value={prompt}
                             readOnly
                             disabled={loading || isLooping}
                         />
-                        <div className="absolute top-2 right-2 flex gap-1 transition-all opacity-0 group-hover/prompt:opacity-100 [@media(hover:none)]:opacity-100">
+                        <div className="absolute top-2 right-2 flex gap-1 transition-opacity opacity-0 group-hover/prompt:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                             {currentNodeId && images.length > 0 && (
                                 <button 
                                     type="button"
                                     data-testid="view-prompt-btn"
                                     onClick={() => handleOpenEditor({ readOnly: true })}
-                                    className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                                    className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                                     title="View Prompt Details"
                                     disabled={loading || isLooping}
                                 >
@@ -614,7 +614,7 @@ export function Txt2ImgPage() {
                                     type="button"
                                     data-testid="fork-prompt-btn"
                                     onClick={handleFork}
-                                    className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                                    className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                                     title="Fork Prompt"
                                     disabled={loading || isLooping}
                                 >
@@ -631,7 +631,7 @@ export function Txt2ImgPage() {
                                 type="button"
                                 data-testid="edit-prompt-btn"
                                 onClick={() => handleOpenEditor()}
-                                className="p-1.5 bg-white/80 hover:bg-white text-slate-500 hover:text-indigo-600 rounded-md shadow-sm border border-slate-200 backdrop-blur-sm transition-colors"
+                                className="inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-hover text-joy-muted hover:text-joy-fg rounded-md border border-joy-border-strong transition-colors disabled:cursor-not-allowed disabled:opacity-45"
                                 title="Open Prompt Editor"
                                 disabled={loading || isLooping}
                             >
@@ -659,7 +659,7 @@ export function Txt2ImgPage() {
                           disabled={loading || isLooping}
                         />
                         {fieldErrors.length > 0 && (
-                          <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+                          <div className="text-joy-err-text bg-joy-err-soft border border-joy-err rounded-md px-3 py-2">
                             {fieldErrors[0].message}
                           </div>
                         )}
@@ -672,7 +672,7 @@ export function Txt2ImgPage() {
                                     <button 
                                         type="button"
                                         data-testid="stop-reroll"
-                                        className="flex-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-medium rounded-lg transition-colors cursor-pointer shadow-sm"
+                                        className="flex-1 h-(--joy-control-lg) border border-joy-err text-joy-err hover:border-joy-err-fill hover:bg-joy-err-fill hover:text-joy-on-err text-md font-medium rounded-md transition-colors cursor-pointer"
                                         onClick={handleStop}
                                     >
                                         Stop
@@ -681,7 +681,7 @@ export function Txt2ImgPage() {
                                     <button 
                                         type="button"
                                         data-testid="generate"
-                                        className={`flex-1 py-3 px-6 rounded-lg ${generateButtonClass}`}
+                                        className={`flex-1 ${generateButtonClass}`}
                                         onClick={() => handleGenerate(!isDirty)}
                                         disabled={loading || isEmpty || (!isDirty && !currentNodeId)}
                                     >
@@ -692,7 +692,7 @@ export function Txt2ImgPage() {
                                     <input 
                                         type="number"
                                         data-testid="reroll-count"
-                                        className="w-16 bg-white border border-slate-200 rounded-lg px-2 text-center text-sm font-medium focus:ring-1 focus:ring-indigo-500 outline-none shadow-sm"
+                                        className="w-16 h-(--joy-control-lg) bg-joy-surface border border-joy-border-strong rounded-md px-2 text-center text-(length:--joy-input-font) font-medium text-joy-fg focus-visible:border-joy-accent disabled:cursor-not-allowed disabled:opacity-45"
                                         min="1"
                                         max="100"
                                         value={rerollCount}
@@ -705,12 +705,13 @@ export function Txt2ImgPage() {
                             </div>
                         </div>
                         {isLooping && (
-                            <div className="text-center text-xs font-mono text-indigo-600 font-medium animate-pulse">
+                            <div className="flex items-center justify-center gap-1.5 text-xs tabular-nums text-joy-fg-secondary">
+                                <span className="size-2 rounded-full bg-joy-warn animate-pulse" aria-hidden="true" />
                                 Processing: {loopProgress.current} / {loopProgress.total}
                             </div>
                         )}
                         {error && (
-                            <div data-testid="generate-error" className="text-sm text-red-600 text-center">
+                            <div data-testid="generate-error" className="text-joy-err-text text-center">
                                 {error}
                             </div>
                         )}
@@ -719,9 +720,9 @@ export function Txt2ImgPage() {
              </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
+        <div className="flex-1 overflow-y-auto p-6 bg-joy-bg-subtle">
             <div className="max-w-6xl mx-auto flex flex-col gap-2">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Results</h2>
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-joy-muted mb-2">Results</h2>
                 <div 
                 data-testid="result-grid"
                 className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 min-h-[300px]"
@@ -731,7 +732,7 @@ export function Txt2ImgPage() {
                         <div key={img.id} className="relative aspect-square group">
                             <button
                                 type="button"
-                                className="w-full h-full rounded-xl overflow-hidden bg-white shadow-md cursor-zoom-in border border-slate-100 transition-all hover:shadow-lg hover:border-slate-300 hover:scale-[1.01]"
+                                className="w-full h-full rounded-lg overflow-hidden bg-joy-surface cursor-zoom-in border border-joy-border transition-colors hover:border-joy-border-strong"
                                 onClick={() => setPreviewImage(img)}
                             >
                                 <img 
@@ -740,14 +741,14 @@ export function Txt2ImgPage() {
                                     className="w-full h-full object-cover"
                                     loading="lazy"
                                 />
-                                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+                                <div className="absolute inset-0 bg-joy-fg opacity-0 group-hover:opacity-10 transition-opacity" />
                             </button>
                             {img.resultId && (
                                 <button
                                     type="button"
                                     data-testid={`result-delete-button-${img.resultId}`}
                                     onClick={(e) => handleDeleteResult(img.resultId!, e)}
-                                    className="absolute top-2 right-2 p-1.5 bg-white/90 hover:bg-red-50 text-slate-400 hover:text-red-500 rounded-lg opacity-0 group-hover:opacity-100 transition-all shadow-sm z-10 backdrop-blur-sm"
+                                    className="absolute top-2 right-2 inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-err-soft text-joy-muted hover:text-joy-err-text border border-joy-border-strong rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-[opacity,color,background-color] z-10"
                                     title="Delete Result"
                                 >
                                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4" aria-hidden="true">
@@ -758,10 +759,9 @@ export function Txt2ImgPage() {
                         </div>
                         ))
                     ) : (
-                        <div className="col-span-full flex flex-col items-center justify-center text-slate-400 h-full min-h-[300px] border-2 border-dashed border-slate-200 rounded-xl bg-white/50">
-                        <div className="text-5xl mb-3 opacity-30 grayscale">🖼️</div>
-                        <p className="text-sm font-medium text-slate-500 opacity-70">No images generated yet</p>
-                        <p className="text-xs mt-1 opacity-50">Enter a prompt and hit generate to see magic happen</p>
+                        <div className="col-span-full flex flex-col items-center justify-center gap-1 text-joy-muted h-full min-h-[300px] border border-dashed border-joy-border-strong rounded-lg">
+                        <p>No images generated yet</p>
+                        <p className="text-xs">Enter a prompt and hit generate to see magic happen</p>
                         </div>
                     )}
                 </div>

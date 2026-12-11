@@ -1,5 +1,6 @@
 import type { ModelInfo } from '../lib/api';
-import { FIELD_INPUT_CLASS } from './ParamPanel';
+import { FIELD_LABEL_CLASS } from './ParamPanel';
+import { NativeSelect } from './NativeSelect';
 
 interface ModelSelectorProps {
   models: ModelInfo[];
@@ -27,12 +28,11 @@ function groupByProvider(models: ModelInfo[]): [string, ModelInfo[]][] {
 export function ModelSelector({ models, value, onChange, disabled }: ModelSelectorProps) {
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor="model-selector" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+      <label htmlFor="model-selector" className={FIELD_LABEL_CLASS}>
         Model
       </label>
-      <select
+      <NativeSelect
         id="model-selector"
-        className={FIELD_INPUT_CLASS}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled || models.length === 0}
@@ -50,7 +50,7 @@ export function ModelSelector({ models, value, onChange, disabled }: ModelSelect
             </optgroup>
           ))
         )}
-      </select>
+      </NativeSelect>
     </div>
   );
 }

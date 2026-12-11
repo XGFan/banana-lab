@@ -7,7 +7,7 @@ import { ArchivePage } from './pages/ArchivePage';
 
 function App() {
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-white text-slate-900" data-testid="app-shell">
+    <div className="flex h-screen w-screen overflow-hidden bg-joy-bg text-joy-fg" data-testid="app-shell">
       <Sidebar />
       <main className="flex-1 overflow-y-auto">
         <Routes>

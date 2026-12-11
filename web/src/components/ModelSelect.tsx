@@ -1,4 +1,5 @@
 import type { ModelInfo } from '../lib/api'
+import { NativeSelect } from './NativeSelect'
 
 interface ModelSelectProps {
   value: string
@@ -8,9 +9,8 @@ interface ModelSelectProps {
 
 export function ModelSelect({ value, onChange, models }: ModelSelectProps) {
   return (
-    <select
+    <NativeSelect
       id="model-select"
-      className="bg-white border border-slate-200 rounded px-3 py-2 text-sm focus:ring-1 focus:ring-indigo-500 outline-none text-slate-900 shadow-sm"
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
@@ -19,6 +19,6 @@ export function ModelSelect({ value, onChange, models }: ModelSelectProps) {
           {m.label}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   )
 }

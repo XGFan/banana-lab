@@ -1,6 +1,9 @@
 import React from 'react';
 import type { Image } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
+import { primaryButtonClass, quietButtonClass } from '../lib/buttonStyles';
+import { NativeSelect } from './NativeSelect';
+import { FIELD_INPUT_CLASS } from './ParamPanel';
 
 export interface Filters {
   query: string;
@@ -72,23 +75,23 @@ export function LibraryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-joy-overlay p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-5xl h-[80vh] bg-white border border-slate-200 rounded-lg flex flex-col shadow-2xl overflow-hidden focus:outline-none ring-1 ring-black/5">
-        <div className="h-14 border-b border-slate-200 px-4 flex items-center justify-between bg-white">
-          <h2 className="text-lg font-medium text-slate-800">{title}</h2>
+      <div className="w-full max-w-5xl h-[80vh] bg-joy-surface rounded-xl flex flex-col shadow-(--joy-shadow-dialog) overflow-hidden">
+        <div className="h-(--joy-header) shrink-0 border-b border-joy-border px-4 flex items-center justify-between">
+          <h2 className="text-(length:--joy-title) leading-(--joy-title-leading) font-semibold text-joy-fg">{title}</h2>
           <button
             onClick={onCancel}
             data-testid="library-close"
-            className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-md transition-colors"
+            className="inline-flex size-(--joy-control) items-center justify-center text-joy-muted hover:text-joy-fg hover:bg-joy-hover rounded-md transition-colors"
             aria-label="Close library"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
+              width="16"
+              height="16"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -102,54 +105,55 @@ export function LibraryModal({
           </button>
         </div>
 
-        <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row gap-4 bg-slate-50/50">
+        <div className="px-4 py-3 border-b border-joy-border flex flex-col sm:flex-row gap-2 bg-joy-bg-subtle">
           <div className="flex-1">
             <input
               type="text"
               value={filters.query}
               onChange={handleSearchChange}
               placeholder="Search prompts..."
-              className="w-full h-10 px-3 bg-white border border-slate-300 rounded-md text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all shadow-sm"
+              className={FIELD_INPUT_CLASS}
               data-testid="library-search"
             />
           </div>
-          <div className="flex gap-4">
-            <select
+          <div className="flex gap-2">
+            <NativeSelect
               value={filters.date}
               onChange={handleDateChange}
-              className="h-10 px-3 bg-white border border-slate-300 rounded-md text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all min-w-[120px] shadow-sm"
+              className="min-w-[120px]"
               data-testid="library-date"
             >
               <option value="all">All Dates</option>
               <option value="today">Today</option>
               <option value="yesterday">Yesterday</option>
               <option value="older">Older</option>
-            </select>
-            <select
+            </NativeSelect>
+            <NativeSelect
               value={filters.type}
               onChange={handleTypeChange}
-              className="h-10 px-3 bg-white border border-slate-300 rounded-md text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all min-w-[120px] shadow-sm"
+              className="min-w-[120px]"
               data-testid="library-type"
             >
               <option value="all">All Types</option>
               <option value="txt2img">Txt2Img</option>
               <option value="img2img">Img2Img</option>
-            </select>
+            </NativeSelect>
           </div>
         </div>
 
         <div 
-          className="flex-1 overflow-y-auto p-4 bg-slate-50"
+          className="flex-1 overflow-y-auto p-4 bg-joy-bg-subtle"
           data-testid="library-grid"
           onScroll={handleScroll}
         >
           {loading && images.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-slate-500">
+            <div className="flex items-center justify-center h-full text-joy-muted">
               <span className="animate-pulse">Loading library...</span>
             </div>
           ) : images.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-slate-500">
-              No images found matching your filters.
+            <div className="flex flex-col items-center justify-center gap-1 h-full text-joy-muted">
+              <p>No images found matching your filters.</p>
+              <p className="text-xs">Try another search, date or type.</p>
             </div>
           ) : (
             <>
@@ -161,26 +165,26 @@ export function LibraryModal({
                       key={img.id}
                       onClick={() => onSelect(img.id)}
                       className={`
-                        group relative aspect-square rounded-lg overflow-hidden border transition-all
+                        group relative aspect-square rounded-lg overflow-hidden border bg-joy-surface transition-colors
                         ${isSelected 
-                          ? 'border-blue-500 ring-2 ring-blue-500/50 shadow-lg shadow-blue-500/10' 
-                          : 'border-slate-200 hover:border-slate-300 hover:shadow-md'
+                          ? 'border-joy-fg ring-1 ring-joy-fg' 
+                          : 'border-joy-border hover:border-joy-border-strong'
                         }
                       `}
                     >
                       <img
                         src={imageUrl(img)}
                         alt={`Generated ${img.created_at}`}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        className="w-full h-full object-cover transition-transform duration-(--joy-duration) group-hover:scale-105"
                         loading="lazy"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex flex-col justify-end">
-                        <span className="text-xs text-white/90 truncate font-mono">
+                      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity p-1.5 flex flex-col items-start justify-end">
+                        <span className="max-w-full rounded-sm bg-joy-surface px-1.5 py-0.5 text-xs text-joy-fg-secondary truncate font-(family-name:--joy-font-mono)">
                           {img.width}x{img.height}
                         </span>
                       </div>
                       {isSelected && (
-                        <div className="absolute top-2 right-2 bg-blue-500 text-white p-1 rounded-full shadow-lg">
+                        <div className="absolute top-2 right-2 bg-joy-accent text-joy-on-accent p-1 rounded-full">
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
                             <polyline points="20 6 9 17 4 12"></polyline>
                           </svg>
@@ -191,7 +195,7 @@ export function LibraryModal({
                 })}
               </div>
               {loading && (
-                <div className="py-4 text-center text-slate-500 text-sm animate-pulse w-full">
+                <div className="py-4 text-center text-joy-muted animate-pulse w-full">
                   Loading more...
                 </div>
               )}
@@ -199,11 +203,11 @@ export function LibraryModal({
           )}
         </div>
 
-        <div className="p-4 border-t border-slate-200 bg-white flex justify-end gap-3">
+        <div className="px-4 py-3 border-t border-joy-border flex justify-end gap-2">
           <button
             onClick={onCancel}
             data-testid="library-cancel"
-            className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors"
+            className={quietButtonClass}
           >
             Cancel
           </button>
@@ -211,13 +215,7 @@ export function LibraryModal({
             onClick={onConfirm}
             disabled={!selectedId}
             data-testid="library-confirm"
-            className={`
-              px-4 py-2 text-sm font-medium rounded-md transition-all shadow-sm border
-              ${selectedId 
-                ? 'bg-white text-slate-900 border-slate-200 hover:bg-slate-50' 
-                : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-              }
-            `}
+            className={primaryButtonClass}
           >
             Confirm Selection
           </button>

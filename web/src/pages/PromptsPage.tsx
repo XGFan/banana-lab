@@ -317,7 +317,6 @@ function PromptsPageContent() {
             target: n.id,
             type: 'smoothstep',
             markerEnd: { type: MarkerType.ArrowClosed },
-            style: { stroke: '#cbd5e1' }
           });
 
           n.children.forEach(traverse);
@@ -352,7 +351,7 @@ function PromptsPageContent() {
   const selectedNode = allApiNodes.find(n => n.id === selectedNodeId);
 
   return (
-    <div className="h-full w-full relative bg-slate-50">
+    <div className="h-full w-full relative bg-joy-bg-subtle">
       {generateModalNode && (
         <GenerateWithModelModal
           nodeId={generateModalNode.id}
@@ -378,8 +377,15 @@ function PromptsPageContent() {
       />
       
       {loading && allApiNodes.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center z-50 bg-white/50">
+        <div className="absolute inset-0 flex items-center justify-center z-50 bg-joy-bg/50 text-joy-muted">
           Loading...
+        </div>
+      )}
+
+      {!loading && nodes.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 text-joy-muted">
+          <p>暂无节点</p>
+          <p className="text-xs">在文生图或图文生图里生成一次，节点会出现在这里</p>
         </div>
       )}
 
@@ -394,8 +400,10 @@ function PromptsPageContent() {
         fitView
         minZoom={0.1}
         maxZoom={2}
+        colorMode="system"
+        defaultMarkerColor="var(--joy-border-strong)"
       >
-        <Background color="#e2e8f0" gap={20} />
+        <Background gap={20} />
         <Controls />
       </ReactFlow>
     </div>

@@ -1,8 +1,10 @@
 import type { ParamsSchema } from '../lib/api';
 import { isFieldVisible, normalizeParams } from './paramPanelUtils';
+import { NativeSelect } from './NativeSelect';
+import { primaryButtonClass } from '../lib/buttonStyles';
 
 // Hand-rolled param renderer that handles the schema shapes produced by the backend:
-// enum → <select>, string → <input type="text">, integer → <input type="number">,
+// enum → <NativeSelect>, string → <input type="text">, integer → <input type="number">,
 // boolean → <checkbox>, default values, additionalProperties:false.
 // This avoids rjsf React 19 / Tailwind v4 integration friction while keeping full feature parity.
 
@@ -25,13 +27,13 @@ interface ParamPanelProps {
   disabled?: boolean;
 }
 
-// Shared control styling so every field renders at the same height/look.
+// Shared control styling so every field renders at the same height/look (joy input: --joy-control tall).
 export const FIELD_INPUT_CLASS =
-  'h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 shadow-sm appearance-none focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed';
+  'h-(--joy-control) w-full min-w-0 rounded-md border border-joy-border-strong bg-joy-surface px-2 text-(length:--joy-input-font) text-joy-fg transition-colors placeholder:text-joy-faint focus-visible:border-joy-accent disabled:cursor-not-allowed disabled:opacity-45';
 
-const FIELD_LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500';
+export const FIELD_LABEL_CLASS = 'text-xs font-semibold uppercase tracking-wide text-joy-muted';
 
-const FIELD_HINT_CLASS = 'text-[11px] text-slate-400';
+const FIELD_HINT_CLASS = 'text-xs text-joy-muted';
 
 export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, disabled }: ParamPanelProps) {
   if (!schema) {
@@ -39,8 +41,8 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 animate-pulse" aria-label="Loading parameters">
         {[1, 2, 3].map((i) => (
           <div key={i} className="flex flex-col gap-1">
-            <div className="h-3 w-20 rounded bg-slate-200" />
-            <div className="h-9 w-full rounded bg-slate-100" />
+            <div className="h-3 w-20 rounded-sm bg-joy-selected" />
+            <div className="h-(--joy-control) w-full rounded-md bg-joy-hover" />
           </div>
         ))}
       </div>
@@ -52,7 +54,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
 
   if (keys.length === 0) {
     return (
-      <div className="flex items-center justify-center py-4 text-slate-400 text-sm">
+      <div className="flex items-center justify-center py-4 text-joy-muted">
         No parameters for this model.
       </div>
     );
@@ -88,9 +90,8 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
               <label htmlFor={inputId} className={FIELD_LABEL_CLASS}>
                 {label}
               </label>
-              <select
+              <NativeSelect
                 id={inputId}
-                className={FIELD_INPUT_CLASS}
                 value={String(current ?? '')}
                 onChange={(e) => handleChange(key, e.target.value)}
                 disabled={disabled}
@@ -100,7 +101,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
                     {String(opt)}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               {hint}
             </div>
           );
@@ -108,16 +109,16 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
 
         if (prop.type === 'boolean') {
           return (
-            <div key={key} className={`flex items-center gap-2 ${colClass} h-9`}>
+            <div key={key} className={`flex items-center gap-2 ${colClass} h-(--joy-control)`}>
               <input
                 id={inputId}
                 type="checkbox"
-                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
+                className="accent-joy-accent disabled:opacity-45"
                 checked={Boolean(current)}
                 onChange={(e) => handleChange(key, e.target.checked)}
                 disabled={disabled}
               />
-              <label htmlFor={inputId} className="text-sm text-slate-700" title={prop.description}>
+              <label htmlFor={inputId} className="text-joy-fg" title={prop.description}>
                 {label}
               </label>
             </div>
@@ -132,7 +133,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
             <div key={key} className={`flex flex-col gap-1 ${colClass}`}>
               <label htmlFor={inputId} className={FIELD_LABEL_CLASS} title={range}>
                 {label}
-                {range && <span className="ml-1 font-normal normal-case text-slate-400">({range})</span>}
+                {range && <span className="ml-1 font-normal normal-case">({range})</span>}
               </label>
               <input
                 id={inputId}
@@ -175,7 +176,7 @@ export function ParamPanel({ schema, value, onChange, onSubmit, submitLabel, dis
       {onSubmit && (
         <button
           type="submit"
-          className="col-span-2 mt-2 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          className={`col-span-2 mt-2 ${primaryButtonClass}`}
           disabled={disabled}
         >
           {submitLabel ?? 'Submit'}

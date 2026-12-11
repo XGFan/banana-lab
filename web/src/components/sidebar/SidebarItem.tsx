@@ -46,17 +46,17 @@ export function SidebarItem({ node, isActive, onNavigate, onRename, onArchive, o
 
   return (
     <div
-      className={`group relative flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm transition-all cursor-pointer select-none mb-0.5 ${
+      className={`group relative flex h-(--joy-row) items-center gap-2 px-2.5 rounded-md transition-colors cursor-pointer select-none mb-0.5 ${
         isActive 
-          ? 'bg-yellow-50 text-slate-900 shadow-sm ring-1 ring-yellow-200/50' 
-          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          ? 'bg-joy-selected font-medium text-joy-fg' 
+          : 'text-joy-fg-secondary hover:bg-joy-hover hover:text-joy-fg'
       }`}
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
       onClick={() => !isEditing && onNavigate(node.id)}
       data-testid={`sidebar-item-${node.id}`}
     >
-      <div className={`shrink-0 transition-colors ${isActive ? 'text-yellow-600' : 'text-slate-400 group-hover:text-slate-500'}`}>
+      <div className={`shrink-0 transition-colors ${isActive ? 'text-joy-fg' : 'text-joy-muted'}`}>
         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       </div>
 
@@ -69,11 +69,11 @@ export function SidebarItem({ node, isActive, onNavigate, onRename, onArchive, o
             onChange={(e) => setEditTitle(e.target.value)}
             onBlur={handleRenameSubmit}
             onKeyDown={handleKeyDown}
-            className="w-full bg-white border border-blue-500 rounded px-1.5 py-0.5 outline-none text-slate-900 text-sm shadow-sm"
+            className="h-(--joy-control-sm) w-full rounded-sm border border-joy-accent bg-joy-surface px-1.5 text-(length:--joy-input-font) font-normal text-joy-fg"
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <div className="truncate pr-6 relative font-medium leading-tight">
+          <div className="truncate pr-6 relative leading-tight">
              {node.title || 'Untitled'}
           </div>
         )}
@@ -81,10 +81,10 @@ export function SidebarItem({ node, isActive, onNavigate, onRename, onArchive, o
 
       {/* Menu Button */}
       {(isHovering || isMenuOpen) && !isEditing && (
-        <div className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex items-center bg-gradient-to-l from-white via-white/80 to-transparent pl-2">
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 z-10 flex items-center">
            <button
               ref={menuButtonRef}
-              className={`p-1 rounded-md transition-colors ${isMenuOpen ? 'bg-slate-200 text-slate-700' : 'hover:bg-slate-200 text-slate-500'}`}
+              className={`inline-flex size-(--joy-control-sm) items-center justify-center rounded-md transition-colors ${isMenuOpen ? 'bg-joy-selected text-joy-fg' : 'text-joy-muted hover:bg-joy-selected hover:text-joy-fg'}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setIsMenuOpen(!isMenuOpen);
@@ -109,7 +109,7 @@ export function SidebarItem({ node, isActive, onNavigate, onRename, onArchive, o
 
       {/* Pinned Indicator (only visible when not hovering/menu closed) */}
       {node.pinned && !isHovering && !isMenuOpen && (
-        <div className="absolute right-3 top-1/2 -translate-y-1/2 text-yellow-500">
+        <div className="absolute right-3 top-1/2 -translate-y-1/2 text-joy-muted">
           <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" x2="12" y1="17" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
         </div>
       )}
