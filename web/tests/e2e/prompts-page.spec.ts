@@ -15,13 +15,14 @@ async function createNode(request: APIRequestContext, prompt: string): Promise<{
 }
 
 // 画布只放本用例建的节点，避免其他用例留下的几十个节点把画布缩得太小
-async function openCanvasWith(page: Page, nodeId: string) {
+async function openCanvasWith(page: Page, nodeId: string, otherIds: string[] = []) {
+  const shown = [nodeId, ...otherIds];
   await page.route(
     (url) => url.pathname === '/api/prompts' && url.searchParams.has('include_archived'),
     async (route) => {
       const response = await route.fetch();
       const all = (await response.json()) as Array<{ id: string }>;
-      await route.fulfill({ response, json: all.filter((n) => n.id === nodeId) });
+      await route.fulfill({ response, json: all.filter((n) => shown.includes(n.id)) });
     },
   );
   await page.goto('/prompts');
@@ -92,6 +93,18 @@ test('画布重命名失败：错误原因显示在标题输入框下方', async
   await expect(error).toContainText('internal');
   await expect(input).toHaveValue('Will fail');
   expect(await nodeTitle(request, created.id)).toBe(created.title);
+
+  // Enter 保存失败后，失焦照常再保存一次；仍失败时错误留在输入框下方
+  const retry = page.waitForRequest((req) => req.url().endsWith(`/api/prompts/${created.id}`) && req.method() === 'PATCH');
+  await input.blur();
+  await retry;
+  await expect(error).toContainText('重命名失败');
+  await expect(input).toBeVisible();
+
+  // 点画布空白处关闭输入框，节点上的错误一起清掉
+  await page.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
+  await expect(input).toHaveCount(0);
+  await expect(error).toHaveCount(0);
 });
 
 test('画布删除：原地两步确认，取消后节点还在，确认后删除', async ({ page, request }) => {
@@ -116,6 +129,7 @@ test('画布删除：原地两步确认，取消后节点还在，确认后删�
   await cancelButton.click();
   await expect(confirmButton).toHaveCount(0);
   await expect(deleteButton).toBeVisible();
+  await expect(deleteButton).toBeFocused();
   await expect(node).toBeVisible();
   expect((await request.get(`${apiBase}/api/nodes/${created.id}`)).status()).toBe(200);
 
@@ -123,6 +137,7 @@ test('画布删除：原地两步确认，取消后节点还在，确认后删�
   await page.keyboard.press('Escape');
   await expect(confirmButton).toHaveCount(0);
   await expect(deleteButton).toBeVisible();
+  await expect(deleteButton).toBeFocused();
 
   await deleteButton.click();
   const deleteResponse = page.waitForResponse((resp) => resp.url().endsWith(`/api/prompts/${created.id}`) && resp.request().method() === 'DELETE');
@@ -183,4 +198,70 @@ test('画布归档：撤销提示几秒后消失，之后可在显示归档里�
   await page.getByRole('button', { name: '取消归档', exact: true }).click();
   expect((await restoreResponse).request().postDataJSON()).toEqual({ archived: false });
   await expect(node).not.toContainText('Archived');
+});
+
+const patchOf = (nodeId: string) => (resp: { url(): string; request(): { method(): string } }) =>
+  resp.url().endsWith(`/api/prompts/${nodeId}`) && resp.request().method() === 'PATCH';
+
+test('画布撤销归档进行中又归档了另一个节点：撤销完成后不会清掉后者的「已归档 · 撤销」', async ({ page, request }) => {
+  const first = await createNode(request, unique('canvas-race-a'));
+  const second = await createNode(request, unique('canvas-race-b'));
+  const nodeA = await openCanvasWith(page, first.id, [second.id]);
+  const nodeB = page.locator(`.react-flow__node[data-id="${second.id}"]`);
+  const notice = page.getByTestId('graph-archived-notice');
+  const undo = page.getByTestId('graph-undo-archive');
+
+  const archiveA = page.waitForResponse(patchOf(first.id));
+  await page.getByRole('button', { name: '归档', exact: true }).click();
+  await archiveA;
+  await expect(nodeA).toHaveCount(0);
+
+  // A 的撤销请求先挂住
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/prompts/${first.id}`, async (route) => {
+    if (route.request().method() === 'PATCH') await gate;
+    await route.fallback();
+  });
+  await undo.click();
+  await expect(undo).toHaveText('撤销中…');
+
+  await nodeB.locator('h3').click();
+  const archiveB = page.waitForResponse(patchOf(second.id));
+  await page.getByRole('button', { name: '归档', exact: true }).click();
+  await archiveB;
+  await expect(nodeB).toHaveCount(0);
+  await expect(undo).toHaveText('撤销');
+
+  const restoreA = page.waitForResponse(patchOf(first.id));
+  release();
+  await restoreA;
+  await expect(nodeA).toBeVisible();
+  // B 的提示还在，仍可撤销
+  await expect(notice).toContainText('已归档');
+  await expect(undo).toHaveText('撤销');
+  await expect(undo).toBeEnabled();
+});
+
+test('画布撤销归档失败：显示「撤销失败」，点关闭后消失', async ({ page, request }) => {
+  const created = await createNode(request, unique('canvas-undo-fail'));
+  const node = await openCanvasWith(page, created.id);
+  const archive = page.waitForResponse(patchOf(created.id));
+  await page.getByRole('button', { name: '归档', exact: true }).click();
+  await archive;
+  await expect(node).toHaveCount(0);
+
+  await page.route(`**/api/prompts/${created.id}`, (route) =>
+    route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { error: 'internal' } }) : route.fallback(),
+  );
+  const notice = page.getByTestId('graph-archived-notice');
+  await page.getByTestId('graph-undo-archive').click();
+  await expect(notice).toContainText('撤销失败');
+  await expect(notice).toContainText('internal');
+  await expect(node).toHaveCount(0);
+
+  await notice.getByRole('button', { name: '关闭' }).click();
+  await expect(notice).toHaveCount(0);
 });

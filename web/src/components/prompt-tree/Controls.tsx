@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import type { PromptMode } from '../../lib/api';
-import { dangerButtonClass, quietButtonClass } from '../../lib/buttonStyles';
+import { dangerButtonClass, quietButtonClass, smallQuietButtonClass } from '../../lib/buttonStyles';
 import { InlineConfirm } from '../InlineConfirm';
 import { NativeSelect } from '../NativeSelect';
 
@@ -19,6 +18,7 @@ interface ControlsProps {
   error?: string | null;
   archivedNotice?: { status: 'archived' | 'restoring' | 'error'; message?: string } | null;
   onUndoArchive?: () => void;
+  onDismissArchivedNotice?: () => void;
 }
 
 export function GraphControls({ 
@@ -28,10 +28,8 @@ export function GraphControls({
   onRename, onPin, onArchive, onDelete,
   isPinned, isArchived,
   error,
-  archivedNotice, onUndoArchive,
+  archivedNotice, onUndoArchive, onDismissArchivedNotice,
 }: ControlsProps) {
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-
   return (
     <div className="absolute top-4 left-4 z-10 flex flex-col gap-2">
       <div className="flex items-center gap-2 bg-joy-surface p-1 rounded-lg border border-joy-border shadow-(--joy-shadow-sm)">
@@ -67,23 +65,16 @@ export function GraphControls({
             {isArchived ? '取消归档' : '归档'}
           </button>
           <div className="w-px h-4 bg-joy-border mx-1" />
-          {confirmingDelete ? (
-            <InlineConfirm
-              align="start"
-              confirmLabel="确认删除"
-              cancelLabel="取消"
-              testId="node-delete"
-              onConfirm={() => {
-                setConfirmingDelete(false);
-                onDelete?.();
-              }}
-              onCancel={() => setConfirmingDelete(false)}
-            />
-          ) : (
-            <button onClick={() => setConfirmingDelete(true)} className={dangerButtonClass}>
-              删除
-            </button>
-          )}
+          <InlineConfirm
+            align="start"
+            confirmLabel="确认删除"
+            cancelLabel="取消"
+            testId="node-delete"
+            onConfirm={() => onDelete?.()}
+            triggerClassName={dangerButtonClass}
+          >
+            删除
+          </InlineConfirm>
         </div>
       )}
 
@@ -95,9 +86,12 @@ export function GraphControls({
 
       {/* 归档可撤销：直接执行后在这里留一行「已归档 · 撤销」 */}
       {archivedNotice && (archivedNotice.status === 'error' ? (
-        <p role="alert" data-testid="graph-archived-notice" className="max-w-md rounded-md border border-joy-err bg-joy-err-soft px-3 py-2 text-joy-err-text break-words">
-          {archivedNotice.message}
-        </p>
+        <div data-testid="graph-archived-notice" className="flex max-w-md items-center gap-3 rounded-md border border-joy-err bg-joy-err-soft px-3 py-2 text-joy-err-text">
+          <p role="alert" className="min-w-0 flex-1 break-words">{archivedNotice.message}</p>
+          <button type="button" onClick={onDismissArchivedNotice} className={smallQuietButtonClass}>
+            关闭
+          </button>
+        </div>
       ) : (
         <div
           data-testid="graph-archived-notice"

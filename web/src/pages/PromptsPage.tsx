@@ -125,22 +125,25 @@ function PromptsPageContent() {
   }, []);
 
   // Enter and blur both save; Esc cancels (same as the sidebar's inline rename).
-  const handleRenameSubmit = useCallback(async (nodeId: string, newTitle: string) => {
+  // Resolves false when nothing was saved, so the input keeps saving on blur after a failed Enter.
+  const handleRenameSubmit = useCallback(async (nodeId: string, newTitle: string): Promise<boolean> => {
     const node = allApiNodes.find(n => n.id === nodeId);
     if (!node || !newTitle.trim() || newTitle === node.title) {
       handleRenameCancel();
-      return;
+      return true;
     }
-    if (renameInFlightRef.current) return;
+    if (renameInFlightRef.current) return false;
     renameInFlightRef.current = true;
     try {
       await api.updatePrompt(nodeId, { title: newTitle });
       setAllApiNodes(prev => prev.map(n => n.id === nodeId ? { ...n, title: newTitle } : n));
       setRenamingNodeId(undefined);
       setNodeError(null);
+      return true;
     } catch (err) {
       console.error(err);
       setNodeError({ nodeId, message: `重命名失败：${err instanceof Error ? err.message : String(err)}` });
+      return false;
     } finally {
       renameInFlightRef.current = false;
     }
@@ -195,7 +198,8 @@ function PromptsPageContent() {
     try {
       await api.updatePrompt(notice.nodeId, { archived: false });
       setAllApiNodes(prev => prev.map(n => n.id === notice.nodeId ? { ...n, archived_at: undefined } : n));
-      setArchivedNotice(null);
+      // Another node may have been archived meanwhile; keep its notice.
+      setArchivedNotice(current => (current?.nodeId === notice.nodeId ? null : current));
     } catch (err) {
       console.error(err);
       setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${err instanceof Error ? err.message : String(err)}` });
@@ -405,6 +409,7 @@ function PromptsPageContent() {
     if (node.id !== selectedNodeId) {
       setRenamingNodeId(undefined);
       setActionError(null);
+      setNodeError(null);
     }
     setSelectedNodeId(node.id);
     setSelectedNodeResults([]);
@@ -418,8 +423,10 @@ function PromptsPageContent() {
   const onPaneClick = useCallback(() => {
     setSelectedNodeId(undefined);
     setSelectedNodeResults([]);
+    // Closing the rename input also clears the errors shown on the node.
     setRenamingNodeId(undefined);
     setActionError(null);
+    setNodeError(null);
   }, []);
 
   const selectedNode = allApiNodes.find(n => n.id === selectedNodeId);
@@ -451,6 +458,7 @@ function PromptsPageContent() {
         error={actionError}
         archivedNotice={archivedNotice}
         onUndoArchive={handleUndoArchive}
+        onDismissArchivedNotice={() => setArchivedNotice(null)}
       />
       
       {loading && allApiNodes.length === 0 && (

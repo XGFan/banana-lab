@@ -13,7 +13,8 @@ export type PromptNodeData = {
   onPin?: (id: string, pinned: boolean) => void;
   onArchive?: (id: string, archived: boolean) => void;
   onDelete?: (id: string) => void;
-  onRename?: (id: string, title: string) => void;
+  // Resolves false when the title was not saved.
+  onRename?: (id: string, title: string) => Promise<boolean>;
   onRerollGroup?: (nodeId: string, modelId: string, latestParams: Record<string, unknown>) => void;
   onGenerateWithModel?: (nodeId: string) => void;
   // Inline rename: the title turns into an input while isRenaming is set.
@@ -63,7 +64,7 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
             {data.isRenaming ? (
               <TitleInput
                 initialTitle={node.title}
-                onSubmit={(title) => data.onRename?.(node.id, title)}
+                onSubmit={(title) => data.onRename?.(node.id, title) ?? Promise.resolve(true)}
                 onCancel={() => data.onRenameCancel?.()}
               />
             ) : (
@@ -154,10 +155,11 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
   );
 }
 
-function TitleInput({ initialTitle, onSubmit, onCancel }: { initialTitle: string; onSubmit: (title: string) => void; onCancel: () => void }) {
+function TitleInput({ initialTitle, onSubmit, onCancel }: { initialTitle: string; onSubmit: (title: string) => Promise<boolean>; onCancel: () => void }) {
   const [value, setValue] = useState(initialTitle);
   const inputRef = useRef<HTMLInputElement>(null);
   // Enter has already saved and Esc cancels; a blur fired after either must not save again.
+  // A failed Enter re-arms blur, so leaving the input still tries to save.
   const skipBlurRef = useRef(false);
 
   useEffect(() => {
@@ -182,7 +184,9 @@ function TitleInput({ initialTitle, onSubmit, onCancel }: { initialTitle: string
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           skipBlurRef.current = true;
-          onSubmit(value);
+          void onSubmit(value).then((saved) => {
+            if (!saved) skipBlurRef.current = false;
+          });
         } else if (e.key === 'Escape') {
           skipBlurRef.current = true;
           onCancel();

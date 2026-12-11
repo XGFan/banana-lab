@@ -63,6 +63,8 @@ test('图生图结果删除：原地两步确认，取消后结果还在，确�
   await cancelButton.click();
   await expect(confirmButton).toHaveCount(0);
   await expect(deleteButton).toHaveCount(1);
+  // 取消后焦点回到原删除按钮
+  await expect(deleteButton).toBeFocused();
   expect(await activeResultIds(request, target.node.id)).toContain(resultId);
 
   await deleteButton.click({ force: true });
@@ -104,4 +106,72 @@ test('删除节点失败：原因显示在删除节点弹窗里，弹窗保持�
   await expect(error).toContainText('internal');
   await expect(page.getByTestId('delete-mode-a')).toBeVisible();
   expect((await request.get(`${apiBase}/api/nodes/${created.node.id}`)).status()).toBe(200);
+});
+
+async function nodeWithResult(request: APIRequestContext, mode: 'txt2img' | 'img2img'): Promise<string> {
+  const source = await generateNode(request, { mode: 'txt2img', prompt: unique(`${mode}-narrow-source`) });
+  if (mode === 'txt2img') return source.node.id;
+  const target = await generateNode(request, {
+    mode: 'img2img',
+    prompt: unique('img2img-narrow-target'),
+    referenceImageIds: [source.images[0].id],
+  });
+  return target.node.id;
+}
+
+for (const mode of ['txt2img', 'img2img'] as const) {
+  test(`结果卡片在 1100 宽下两步确认不换行，原删除按钮的中心落在「Cancel」上（${mode}）`, async ({ page, request }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const nodeId = await nodeWithResult(request, mode);
+    const [resultId] = await activeResultIds(request, nodeId);
+
+    await page.goto(`/${mode}?node_id=${nodeId}`);
+    const deleteButton = page.getByTestId(`result-delete-button-${resultId}`);
+    await expect(deleteButton).toHaveCount(1);
+    // 图生图的结果区在首屏以下；先滚进视口，elementFromPoint 才取得到
+    await deleteButton.scrollIntoViewIfNeeded();
+    // 这个宽度下卡片不超过 180px，正是原来会换行的情况
+    const cardBox = (await deleteButton.locator('xpath=..').boundingBox())!;
+    expect(cardBox.width).toBeLessThanOrEqual(180);
+    const box = (await deleteButton.boundingBox())!;
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+
+    await deleteButton.click({ force: true });
+    const confirmButton = page.getByTestId(`result-delete-${resultId}-confirm`);
+    const cancelButton = page.getByTestId(`result-delete-${resultId}-cancel`);
+    await expect(cancelButton).toBeVisible();
+    const cancelBox = (await cancelButton.boundingBox())!;
+    const confirmBox = (await confirmButton.boundingBox())!;
+    expect(Math.abs(cancelBox.y - confirmBox.y)).toBeLessThanOrEqual(1);
+
+    const hit = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('data-testid'),
+      center,
+    );
+    expect(hit).toBe(`result-delete-${resultId}-cancel`);
+  });
+}
+
+test('文生图结果删除请求返回前，删除按钮保持禁用', async ({ page, request }) => {
+  const created = await generateNode(request, { mode: 'txt2img', prompt: unique('txt2img-delete-pending') });
+  const [resultId] = await activeResultIds(request, created.node.id);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/api/results/${resultId}`, async (route) => {
+    await gate;
+    await route.continue();
+  });
+
+  await page.goto(`/txt2img?node_id=${created.node.id}`);
+  const deleteButton = page.getByTestId(`result-delete-button-${resultId}`);
+  await deleteButton.click({ force: true });
+  await page.getByTestId(`result-delete-${resultId}-confirm`).click();
+  await expect(deleteButton).toBeDisabled();
+
+  const deleteResponse = page.waitForResponse((resp) => resp.url().endsWith(`/api/results/${resultId}`) && resp.request().method() === 'DELETE');
+  release();
+  await deleteResponse;
+  await expect(deleteButton).toHaveCount(0);
 });

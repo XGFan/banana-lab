@@ -19,6 +19,8 @@ const smallButtonBase =
 
 export const smallSecondaryButtonClass = `${smallButtonBase} border border-joy-border-strong bg-joy-surface text-joy-fg hover:bg-joy-hover`;
 
+export const smallQuietButtonClass = `${smallButtonBase} text-joy-fg-secondary hover:bg-joy-hover hover:text-joy-fg`;
+
 export const smallDangerSolidButtonClass = `${smallButtonBase} bg-joy-err-fill text-joy-on-err hover:opacity-90`;
 
 // 页面主操作（生成）用大档 36px（--joy-control-lg）的主按钮。

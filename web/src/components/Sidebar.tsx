@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 
 import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type PromptMode, type PromptNode } from '../lib/api';
 import { SidebarItem } from './sidebar/SidebarItem';
-import { secondaryButtonClass } from '../lib/buttonStyles';
+import { secondaryButtonClass, smallQuietButtonClass } from '../lib/buttonStyles';
 
 const PAGE_SIZE = 30;
 const SCROLL_THRESHOLD = 200;
@@ -24,7 +24,17 @@ type ArchivedNotice = {
   index: number;
   status: 'archived' | 'restoring' | 'error';
   message?: string;
+  // The archive PATCH; undo waits for it before restoring.
+  request?: Promise<unknown>;
 };
+
+// Same order as GET /api/prompts: pinned first, then last_used_at and created_at, newest first.
+function listsBefore(a: PromptNode, b: PromptNode): boolean {
+  if (a.pinned !== b.pinned) return a.pinned;
+  const used = Date.parse(a.last_used_at) - Date.parse(b.last_used_at);
+  if (used !== 0) return used > 0;
+  return Date.parse(a.created_at) > Date.parse(b.created_at);
+}
 
 const emptyCache: PromptCache = {
   items: [],
@@ -48,7 +58,6 @@ export function Sidebar() {
   });
 
   const [archivedNotice, setArchivedNotice] = useState<ArchivedNotice | null>(null);
-  const archiveRequestRef = useRef<Promise<unknown> | null>(null);
 
   const promptsRef = useRef(promptsByMode);
   const loadingMapRef = useRef<Record<PromptMode, boolean>>({ txt2img: false, img2img: false });
@@ -185,7 +194,8 @@ export function Sidebar() {
     const items = promptsRef.current[mode].items;
     const index = items.findIndex((item) => item.id === id);
     if (index < 0) return;
-    const notice: ArchivedNotice = { node: items[index], mode, index, status: 'archived' };
+    const request = api.updatePrompt(id, { archived: true });
+    const notice: ArchivedNotice = { node: items[index], mode, index, status: 'archived', request };
     setArchivedNotice(notice);
 
     setPromptsByMode((prev) => {
@@ -201,8 +211,6 @@ export function Sidebar() {
       navigate(`/${mode}`);
     }
 
-    const request = api.updatePrompt(id, { archived: true });
-    archiveRequestRef.current = request;
     try {
       await request;
     } catch (error) {
@@ -217,21 +225,30 @@ export function Sidebar() {
     const notice = archivedNotice;
     setArchivedNotice({ ...notice, status: 'restoring' });
 
+    // The archive request may still be in flight; restore only after it lands. If it failed,
+    // handleArchive already reports 归档失败 and reloads the list, so there is nothing to undo.
     try {
-      // The archive request may still be in flight; restore only after it lands.
-      await archiveRequestRef.current;
-      await api.updatePrompt(notice.node.id, { archived: false });
+      await notice.request;
+    } catch {
+      return;
+    }
+
+    try {
+      const restored = await api.updatePrompt(notice.node.id, { archived: false });
       setPromptsByMode((prev) => {
         const modeCache = prev[notice.mode];
-        if (modeCache.items.some((item) => item.id === notice.node.id)) return prev;
+        if (modeCache.items.some((item) => item.id === restored.id)) return prev;
+        // Other items may have moved meanwhile, so place it by the list order, not the old index.
         const newItems = [...modeCache.items];
-        newItems.splice(Math.min(notice.index, newItems.length), 0, notice.node);
+        const at = newItems.findIndex((item) => listsBefore(restored, item));
+        newItems.splice(at < 0 ? newItems.length : at, 0, restored);
         return {
           ...prev,
           [notice.mode]: { ...modeCache, items: newItems }
         };
       });
-      setArchivedNotice(null);
+      // Another node may have been archived meanwhile; keep its notice.
+      setArchivedNotice((current) => (current?.node.id === notice.node.id ? null : current));
     } catch (error) {
       console.error('Undo archive failed', error);
       setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${error instanceof Error ? error.message : String(error)}` });
@@ -289,7 +306,12 @@ export function Sidebar() {
           className="flex min-h-(--joy-row) items-center gap-1.5 px-2.5 text-joy-muted"
         >
           {archivedNotice.status === 'error' ? (
-            <p role="alert" className="py-1.5 text-joy-err-text break-words">{archivedNotice.message}</p>
+            <>
+              <p role="alert" className="min-w-0 flex-1 py-1.5 text-joy-err-text break-words">{archivedNotice.message}</p>
+              <button type="button" onClick={() => setArchivedNotice(null)} className={smallQuietButtonClass}>
+                关闭
+              </button>
+            </>
           ) : (
             <>
               <span>已归档</span>

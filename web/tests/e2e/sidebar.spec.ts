@@ -1,6 +1,32 @@
 import path from 'node:path';
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
+
+const apiBase = 'http://127.0.0.1:18080';
+
+async function createTxt2ImgNode(request: APIRequestContext, prompt: string): Promise<string> {
+  const response = await request.post(`${apiBase}/api/generate`, {
+    data: { mode: 'txt2img', prompt, model: 'gpt-image-2', params: { size: '1024x1024' }, reference_image_ids: [] },
+  });
+  expect(response.ok()).toBeTruthy();
+  return ((await response.json()) as { node: { id: string } }).node.id;
+}
+
+async function reloadSidebar(page: Page) {
+  const listed = page.waitForResponse('**/api/prompts*');
+  await page.reload();
+  await listed;
+}
+
+async function archiveFromMenu(page: Page, nodeId: string) {
+  const item = page.getByTestId(`sidebar-item-${nodeId}`);
+  await item.hover();
+  await item.getByLabel('Options').click();
+  await page.getByTestId('menu-archive-btn').click();
+}
+
+const isPatchOf = (nodeId: string) => (resp: { url(): string; request(): { method(): string } }) =>
+  resp.url().endsWith(`/api/prompts/${nodeId}`) && resp.request().method() === 'PATCH';
 
 test.describe('Sidebar', () => {
   test.beforeEach(async ({ page }) => {
@@ -237,6 +263,84 @@ test.describe('Sidebar', () => {
     await page.reload();
     await afterReload;
     await expect(page.getByTestId(`sidebar-item-${nodeId}`)).toBeVisible();
+  });
+
+  test('menu actions: an undo in flight keeps the next archive notice and restores into list order', async ({ page, request }) => {
+    const first = await createTxt2ImgNode(request, `Race A ${Date.now()}`);
+    const second = await createTxt2ImgNode(request, `Race B ${Date.now()}`);
+    await reloadSidebar(page);
+    const itemA = page.getByTestId(`sidebar-item-${first}`);
+    const itemB = page.getByTestId(`sidebar-item-${second}`);
+    await expect(itemA).toBeVisible();
+    await expect(itemB).toBeVisible();
+
+    const archiveA = page.waitForResponse(isPatchOf(first));
+    await archiveFromMenu(page, first);
+    await archiveA;
+
+    // A 的撤销请求先挂住，期间归档 B
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/prompts/${first}`, async (route) => {
+      if (route.request().method() === 'PATCH') await gate;
+      await route.fallback();
+    });
+    const undo = page.getByTestId('sidebar-undo-archive');
+    await undo.click();
+    await expect(undo).toHaveText('撤销中…');
+
+    const archiveB = page.waitForResponse(isPatchOf(second));
+    await archiveFromMenu(page, second);
+    await archiveB;
+    await expect(itemB).toHaveCount(0);
+
+    const restoreA = page.waitForResponse(isPatchOf(first));
+    release();
+    await restoreA;
+    await expect(itemA).toBeVisible();
+    // B 的提示还在，仍可撤销
+    await expect(page.getByTestId('sidebar-archived-notice')).toContainText('已归档');
+    await expect(undo).toHaveText('撤销');
+
+    // A 按列表顺序插回：和刷新后服务端给的顺序一致（刷新后第一页会多补进一项，只比前面这些）
+    const order = () => page.locator('[data-testid^="sidebar-item-"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    const restoredOrder = await order();
+    await reloadSidebar(page);
+    await expect(itemA).toBeVisible();
+    expect((await order()).slice(0, restoredOrder.length)).toEqual(restoredOrder);
+  });
+
+  test('menu actions: a failed archive reads 归档失败 even after clicking undo, and can be closed', async ({ page, request }) => {
+    const nodeId = await createTxt2ImgNode(request, `Archive fails ${Date.now()}`);
+    await reloadSidebar(page);
+    const item = page.getByTestId(`sidebar-item-${nodeId}`);
+    await expect(item).toBeVisible();
+
+    const patches: unknown[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'PATCH' && req.url().endsWith(`/api/prompts/${nodeId}`)) patches.push(req.postDataJSON());
+    });
+    await page.route(`**/api/prompts/${nodeId}`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.fulfill({ status: 500, json: { error: 'internal' } });
+    });
+
+    await archiveFromMenu(page, nodeId);
+    // 归档请求还没返回就点撤销
+    await page.getByTestId('sidebar-undo-archive').click();
+
+    const notice = page.getByTestId('sidebar-archived-notice');
+    await expect(notice).toContainText('归档失败');
+    await expect(notice).toContainText('internal');
+    await expect(notice).not.toContainText('撤销失败');
+    expect(patches).toEqual([{ archived: true }]);
+    await expect(item).toBeVisible();
+
+    await notice.getByRole('button', { name: '关闭' }).click();
+    await expect(notice).toHaveCount(0);
   });
 
   test('banana lab overlap - sidebar header should contain title', async ({ page }) => {
