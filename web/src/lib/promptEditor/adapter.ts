@@ -125,28 +125,6 @@ export function collectionFromPlainPrompt(prompt: string): PromptCollectionState
   };
 }
 
-export function collectionToPlainPrompt(state: PromptCollectionState): string {
-  if (!state.groupOrder || state.groupOrder.length === 0) {
-    return '';
-  }
-
-  const parts: string[] = [];
-
-  state.groupOrder.forEach((groupId) => {
-    const group = state.groups[groupId];
-    if (group && group.promptIds) {
-      group.promptIds.forEach((promptId) => {
-        const prompt = state.prompts[promptId];
-        if (prompt && prompt.content) {
-          parts.push(prompt.content);
-        }
-      });
-    }
-  });
-
-  return parts.join('\n');
-}
-
 export function normalizeLegacyFragmentsToCollection(fragments: PromptFragment[]): PromptCollectionState {
   if (!fragments || fragments.length === 0) {
     return emptyCollectionState();
@@ -220,7 +198,7 @@ export function libraryFromSnippets(snippets: PromptSnippet[]): PromptEditorLibr
     });
   });
 
-  return state as unknown as PromptEditorLibrary;
+  return state;
 }
 
 export function snippetsFromLibrary(library: PromptEditorLibrary): PromptSnippet[] {

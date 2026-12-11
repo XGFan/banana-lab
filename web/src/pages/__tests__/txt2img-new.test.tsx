@@ -49,7 +49,7 @@ vi.mock('@xgfan/prompt-editor', () => ({
             groups: { g1: { id: 'g1', name: 'Default', promptIds: ['p1'], collapsed: false } },
             prompts: { p1: { id: 'p1', content: 'a cat', createdAt: '2024-01-01', updatedAt: '2024-01-01' } },
           };
-          onSave(fragments);
+          onSave({ fragments, promptText: 'a cat' });
         }}
       >
         Save SDK

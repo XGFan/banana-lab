@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { collectionToPlainPrompt, libraryFromSnippets, snippetsFromLibrary } from './adapter';
+import { libraryFromSnippets, snippetsFromLibrary } from './adapter';
 import type { PromptCollectionState } from './types';
 
 describe('promptEditor adapter empty library semantics', () => {
@@ -14,10 +14,9 @@ describe('promptEditor adapter empty library semantics', () => {
       },
     ]);
 
-    const state = library as unknown as PromptCollectionState;
-    expect(state.groupOrder).toEqual(['group-1']);
-    expect(state.groups['group-1']?.promptIds).toEqual([]);
-    expect(Object.keys(state.prompts)).toEqual([]);
+    expect(library.groupOrder).toEqual(['group-1']);
+    expect(library.groups['group-1']?.promptIds).toEqual([]);
+    expect(Object.keys(library.prompts)).toEqual([]);
   });
 
   it('serializes empty group back to empty content_fragments', () => {
@@ -46,39 +45,6 @@ describe('promptEditor adapter empty library semantics', () => {
 });
 
 describe('promptEditor adapter multiline semantics', () => {
-  it('preserves line breaks when serializing collection to plain prompt', () => {
-    const state: PromptCollectionState = {
-      groupOrder: ['group-1'],
-      groups: {
-        'group-1': {
-          id: 'group-1',
-          name: 'Group 1',
-          promptIds: ['p1', 'p2'],
-          collapsed: false,
-        },
-      },
-      prompts: {
-        p1: {
-          id: 'p1',
-          content: 'first line\nsecond line',
-          type: 'text',
-          createdAt: '2026-02-10T00:00:00Z',
-          updatedAt: '2026-02-10T00:00:00Z',
-        },
-        p2: {
-          id: 'p2',
-          content: 'third line',
-          type: 'text',
-          createdAt: '2026-02-10T00:00:00Z',
-          updatedAt: '2026-02-10T00:00:00Z',
-        },
-      },
-      version: 1,
-    };
-
-    expect(collectionToPlainPrompt(state)).toBe('first line\nsecond line\nthird line');
-  });
-
   it('keeps each prompt as its own fragment so multi-snippet groups round-trip', () => {
     const state: PromptCollectionState = {
       groupOrder: ['group-1'],
@@ -137,7 +103,7 @@ describe('promptEditor adapter multiline semantics', () => {
     };
 
     const snippets = snippetsFromLibrary(original);
-    const reloaded = libraryFromSnippets(snippets) as unknown as PromptCollectionState;
+    const reloaded = libraryFromSnippets(snippets);
 
     expect(reloaded.groupOrder).toEqual(['group-1']);
     expect(reloaded.groups['group-1']?.promptIds.length).toBe(3);

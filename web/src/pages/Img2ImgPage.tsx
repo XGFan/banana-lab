@@ -9,8 +9,8 @@ import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
 import { InlineConfirm } from '../components/InlineConfirm';
 import { generateButtonClass, primaryButtonClass, quietButtonClass, secondaryButtonClass } from '../lib/buttonStyles';
-import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
-import { toSdkValue, collectionToPlainPrompt, collectionFromPlainPrompt, snippetsFromLibrary, libraryFromSnippets } from '../lib/promptEditor/adapter';
+import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary, type PromptEditorSaveData } from '@xgfan/prompt-editor';
+import { toSdkValue, collectionFromPlainPrompt, snippetsFromLibrary, libraryFromSnippets } from '../lib/promptEditor/adapter';
 import type { PromptCollectionState } from '../lib/promptEditor/types';
 
 const EMPTY_COLLECTION: PromptCollectionState = {
@@ -469,21 +469,9 @@ export function Img2ImgPage() {
       }
   };
 
-  // SDK onSave actually passes { fragments, promptText } at runtime,
-  // but its type declaration still says PromptCollectionState — accept both shapes.
-  const handleSdkSave = (saveResult: unknown) => {
-      const data = saveResult as Record<string, unknown>;
-      if (data && typeof data === 'object' && 'promptText' in data && 'fragments' in data) {
-          const promptText = data.promptText as string;
-          const nextCollection = data.fragments as PromptCollectionState;
-          setPrompt(promptText);
-          setFragments(nextCollection);
-      } else {
-          const nextCollection = saveResult as PromptCollectionState;
-          const nextPrompt = collectionToPlainPrompt(nextCollection);
-          setPrompt(nextPrompt);
-          setFragments(nextCollection);
-      }
+  const handleSdkSave = (saveData: PromptEditorSaveData) => {
+      setPrompt(saveData.promptText);
+      setFragments(saveData.fragments as PromptCollectionState);
       setIsModalOpen(false);
   };
 

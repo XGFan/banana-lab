@@ -30,20 +30,19 @@ vi.mock('../../lib/api', () => ({
 }));
 
 vi.mock('@xgfan/prompt-editor', () => ({
-  PromptEditorSDK: ({ onSave, value }: Pick<PromptEditorSDKProps, 'onSave' | 'value'>) => (
+  PromptEditorSDK: ({ onSave }: Pick<PromptEditorSDKProps, 'onSave'>) => (
     <div data-testid="prompt-editor-sdk-modal">
       <button 
         data-testid="sdk-save-btn" 
         onClick={() => {
-          const newValue = { 
-            ...value, 
-            fragments: { 
+          onSave({
+            fragments: {
               groupOrder: ['g1'],
               groups: { 'g1': { id: 'g1', name: 'Default', promptIds: ['p1'], collapsed: false } },
-              prompts: { 'p1': { id: 'p1', content: 'new prompt', type: 'text', createdAt: '2024-01-01', updatedAt: '2024-01-01' } }
-            } 
-          };
-          onSave(newValue.fragments);
+              prompts: { 'p1': { id: 'p1', content: 'new prompt', createdAt: '2024-01-01', updatedAt: '2024-01-01' } }
+            },
+            promptText: 'new prompt',
+          });
         }}
       >
         Save SDK

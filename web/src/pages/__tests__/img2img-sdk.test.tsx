@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { api, type PromptSnippet, type PromptTreeResponse } from '../../lib/api';
-import type { PromptEditorSDKProps } from '@xgfan/prompt-editor';
+import type { PromptEditorSaveData, PromptEditorSDKProps } from '@xgfan/prompt-editor';
 import { MemoryRouter } from 'react-router-dom';
 
 // API fixtures only carry the fields the page reads; they are not complete responses.
@@ -36,15 +36,15 @@ vi.mock('@xgfan/prompt-editor', async () => {
   
   return {
     PromptEditorSDK: forwardRef<MockSdkHandle, MockSdkProps>(({ onLibraryChange, value, initialLibrary, readOnly }, ref) => {
-      const [fragments, setFragments] = useState<unknown>(value?.fragments);
+      const [saveData, setSaveData] = useState<PromptEditorSaveData>({ fragments: value.fragments, promptText: value.promptText ?? '' });
       const [shouldFail, setShouldFail] = useState(false);
 
       useImperativeHandle(ref, () => ({
         requestSave: async () => {
           if (shouldFail) {
-              return { ok: false, error: { message: 'Mock validation error' }, value: fragments };
+              return { ok: false, error: { message: 'Mock validation error' }, value: saveData };
            }
-          return { ok: true, value: fragments };
+          return { ok: true, value: saveData };
         }
       }));
   
@@ -57,10 +57,13 @@ vi.mock('@xgfan/prompt-editor', async () => {
             disabled={readOnly}
             onClick={() => {
                setShouldFail(false);
-               setFragments({
-                 groupOrder: ['g1'],
-                 groups: { 'g1': { id: 'g1', name: 'Default', promptIds: ['p1'], collapsed: false } },
-                 prompts: { 'p1': { id: 'p1', content: 'new sdk prompt', type: 'text', createdAt: '2024-01-01', updatedAt: '2024-01-01' } },
+               setSaveData({
+                 fragments: {
+                   groupOrder: ['g1'],
+                   groups: { 'g1': { id: 'g1', name: 'Default', promptIds: ['p1'], collapsed: false } },
+                   prompts: { 'p1': { id: 'p1', content: 'new sdk prompt', createdAt: '2024-01-01', updatedAt: '2024-01-01' } },
+                 },
+                 promptText: 'new sdk prompt',
                });
             }}
           >
