@@ -6,6 +6,7 @@ import { secondaryButtonClass } from '../lib/buttonStyles';
 
 const PAGE_SIZE = 30;
 const SCROLL_THRESHOLD = 200;
+const UNDO_TIMEOUT_MS = 5000;
 
 type PromptCache = {
   items: PromptNode[];
@@ -14,6 +15,15 @@ type PromptCache = {
   initialized: boolean;
   hasMore: boolean;
   error?: string;
+};
+
+// 归档可撤销，所以直接执行，并在原位置留一行「已归档 · 撤销」。
+type ArchivedNotice = {
+  node: PromptNode;
+  mode: PromptMode;
+  index: number;
+  status: 'archived' | 'restoring' | 'error';
+  message?: string;
 };
 
 const emptyCache: PromptCache = {
@@ -36,6 +46,9 @@ export function Sidebar() {
     txt2img: { ...emptyCache },
     img2img: { ...emptyCache },
   });
+
+  const [archivedNotice, setArchivedNotice] = useState<ArchivedNotice | null>(null);
+  const archiveRequestRef = useRef<Promise<unknown> | null>(null);
 
   const promptsRef = useRef(promptsByMode);
   const loadingMapRef = useRef<Record<PromptMode, boolean>>({ txt2img: false, img2img: false });
@@ -141,7 +154,14 @@ export function Sidebar() {
     };
   }, []);
 
+  useEffect(() => {
+    if (archivedNotice?.status !== 'archived') return;
+    const timer = window.setTimeout(() => setArchivedNotice(null), UNDO_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [archivedNotice]);
+
   const handleRename = useCallback(async (id: string, newTitle: string) => {
+    setArchivedNotice(null);
     setPromptsByMode((prev) => {
       const modeCache = prev[mode];
       const newItems = modeCache.items.map((item) => 
@@ -162,9 +182,11 @@ export function Sidebar() {
   }, [mode, reloadPrompts]);
 
   const handleArchive = useCallback(async (id: string) => {
-    if (!window.confirm('确定要归档这个节点吗？它将从列表中移除。')) {
-      return;
-    }
+    const items = promptsRef.current[mode].items;
+    const index = items.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const notice: ArchivedNotice = { node: items[index], mode, index, status: 'archived' };
+    setArchivedNotice(notice);
 
     setPromptsByMode((prev) => {
       const modeCache = prev[mode];
@@ -179,15 +201,45 @@ export function Sidebar() {
       navigate(`/${mode}`);
     }
 
+    const request = api.updatePrompt(id, { archived: true });
+    archiveRequestRef.current = request;
     try {
-      await api.updatePrompt(id, { archived: true });
+      await request;
     } catch (error) {
       console.error('Archive failed', error);
+      setArchivedNotice({ ...notice, status: 'error', message: `归档失败：${error instanceof Error ? error.message : String(error)}` });
       reloadPrompts(mode);
     }
   }, [mode, activeNodeId, navigate, reloadPrompts]);
 
+  const handleUndoArchive = useCallback(async () => {
+    if (!archivedNotice || archivedNotice.status !== 'archived') return;
+    const notice = archivedNotice;
+    setArchivedNotice({ ...notice, status: 'restoring' });
+
+    try {
+      // The archive request may still be in flight; restore only after it lands.
+      await archiveRequestRef.current;
+      await api.updatePrompt(notice.node.id, { archived: false });
+      setPromptsByMode((prev) => {
+        const modeCache = prev[notice.mode];
+        if (modeCache.items.some((item) => item.id === notice.node.id)) return prev;
+        const newItems = [...modeCache.items];
+        newItems.splice(Math.min(notice.index, newItems.length), 0, notice.node);
+        return {
+          ...prev,
+          [notice.mode]: { ...modeCache, items: newItems }
+        };
+      });
+      setArchivedNotice(null);
+    } catch (error) {
+      console.error('Undo archive failed', error);
+      setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${error instanceof Error ? error.message : String(error)}` });
+    }
+  }, [archivedNotice]);
+
   const handlePin = useCallback(async (id: string, pinned: boolean) => {
+    setArchivedNotice(null);
     try {
       await api.updatePrompt(id, { pinned });
       reloadPrompts(mode);
@@ -210,25 +262,56 @@ export function Sidebar() {
       );
     }
 
+    const rows = currentState.items.map((promptNode) => {
+      const isActive = promptNode.id === activeNodeId;
+      return (
+        <SidebarItem
+          key={promptNode.id}
+          node={promptNode}
+          isActive={isActive}
+          onNavigate={(id) => {
+            const params = new URLSearchParams({ node_id: id });
+            navigate(`/${promptNode.mode}?${params.toString()}`);
+          }}
+          onRename={handleRename}
+          onArchive={handleArchive}
+          onPin={handlePin}
+        />
+      );
+    });
+    if (archivedNotice && archivedNotice.mode === mode) {
+      rows.splice(
+        Math.min(archivedNotice.index, rows.length),
+        0,
+        <div
+          key="archived-notice"
+          data-testid="sidebar-archived-notice"
+          className="flex min-h-(--joy-row) items-center gap-1.5 px-2.5 text-joy-muted"
+        >
+          {archivedNotice.status === 'error' ? (
+            <p role="alert" className="py-1.5 text-joy-err-text break-words">{archivedNotice.message}</p>
+          ) : (
+            <>
+              <span>已归档</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                data-testid="sidebar-undo-archive"
+                onClick={handleUndoArchive}
+                disabled={archivedNotice.status === 'restoring'}
+                className="rounded-sm font-medium text-joy-accent-text underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {archivedNotice.status === 'restoring' ? '撤销中…' : '撤销'}
+              </button>
+            </>
+          )}
+        </div>,
+      );
+    }
+
     return (
       <div className="space-y-0.5 pb-20">
-        {currentState.items.map((promptNode) => {
-          const isActive = promptNode.id === activeNodeId;
-          return (
-            <SidebarItem
-              key={promptNode.id}
-              node={promptNode}
-              isActive={isActive}
-              onNavigate={(id) => {
-                const params = new URLSearchParams({ node_id: id });
-                navigate(`/${promptNode.mode}?${params.toString()}`);
-              }}
-              onRename={handleRename}
-              onArchive={handleArchive}
-              onPin={handlePin}
-            />
-          );
-        })}
+        {rows}
         {currentState.loading && currentState.items.length > 0 ? (
           <div className="py-3 text-center text-xs text-joy-muted">加载中…</div>
         ) : null}
@@ -237,7 +320,7 @@ export function Sidebar() {
         ) : null}
       </div>
     );
-  }, [activeNodeId, currentState, handleArchive, handlePin, handleRename, navigate]);
+  }, [activeNodeId, archivedNotice, currentState, handleArchive, handlePin, handleRename, handleUndoArchive, mode, navigate]);
 
   return (
     <nav className="h-screen w-(--joy-sidebar) flex flex-col bg-joy-bg-subtle border-r border-joy-border">

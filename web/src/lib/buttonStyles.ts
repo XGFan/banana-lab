@@ -10,6 +10,17 @@ export const quietButtonClass = `${buttonBase} text-joy-fg-secondary hover:bg-jo
 
 export const dangerButtonClass = `${buttonBase} border border-joy-err text-joy-err hover:border-joy-err-fill hover:bg-joy-err-fill hover:text-joy-on-err`;
 
+// 危险实心：只用于两步确认里最终执行的按钮。
+export const dangerSolidButtonClass = `${buttonBase} bg-joy-err-fill text-joy-on-err hover:opacity-90`;
+
+// 小档 24px（--joy-control-sm）：卡片、行内的操作。
+const smallButtonBase =
+  'inline-flex h-(--joy-control-sm) shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45';
+
+export const smallSecondaryButtonClass = `${smallButtonBase} border border-joy-border-strong bg-joy-surface text-joy-fg hover:bg-joy-hover`;
+
+export const smallDangerSolidButtonClass = `${smallButtonBase} bg-joy-err-fill text-joy-on-err hover:opacity-90`;
+
 // 页面主操作（生成）用大档 36px（--joy-control-lg）的主按钮。
 export const generateButtonClass =
   'inline-flex h-(--joy-control-lg) cursor-pointer items-center justify-center gap-1.5 rounded-md bg-joy-accent px-4 text-md font-medium text-joy-on-accent transition-colors hover:bg-joy-accent-hover disabled:cursor-not-allowed disabled:opacity-45';

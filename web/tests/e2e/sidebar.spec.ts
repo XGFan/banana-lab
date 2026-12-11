@@ -185,14 +185,59 @@ test.describe('Sidebar', () => {
     const item = page.getByTestId(`sidebar-item-${nodeId}`);
     await item.hover();
     await item.getByLabel('Options').click();
-    
-    page.on('dialog', dialog => dialog.accept());
+
+    // 归档可撤销：菜单里是普通样式（不是危险色），直接执行，原位置留一行「已归档 · 撤销」，几秒后消失
+    const colorOf = (testId: string) => page.getByTestId(testId).evaluate((el) => getComputedStyle(el).color);
+    expect(await colorOf('menu-archive-btn')).toBe(await colorOf('menu-rename-btn'));
     const archivePromise = page.waitForResponse('**/api/prompts/*');
     await page.getByTestId('menu-archive-btn').click();
-    await archivePromise;
+    const archiveResp = await archivePromise;
+    expect(archiveResp.request().method()).toBe('PATCH');
+    expect(archiveResp.request().postDataJSON()).toEqual({ archived: true });
 
     await expect(item).not.toBeVisible();
     await expect(page).not.toHaveURL(/node_id=/);
+    const notice = page.getByTestId('sidebar-archived-notice');
+    await expect(notice).toContainText('已归档');
+    await expect(notice.getByTestId('sidebar-undo-archive')).toHaveText('撤销');
+    await expect(notice).toBeHidden({ timeout: 8000 });
+    await expect(item).not.toBeVisible();
+  });
+
+  test('menu actions: archive then undo', async ({ page }) => {
+    await setPromptViaSdkModal(page, 'To be archived and restored');
+    await expect(page.getByTestId('generate')).toBeEnabled();
+    const genPromise = page.waitForResponse('**/api/generate');
+    await page.getByTestId('generate').click();
+    await genPromise;
+    await expect(page).toHaveURL(/node_id=/, { timeout: 15000 });
+    const nodeId = new URL(page.url()).searchParams.get('node_id');
+
+    const reloadPromise = page.waitForResponse('**/api/prompts*');
+    await page.reload();
+    await reloadPromise;
+
+    const item = page.getByTestId(`sidebar-item-${nodeId}`);
+    await item.hover();
+    await item.getByLabel('Options').click();
+    const archivePromise = page.waitForResponse('**/api/prompts/*');
+    await page.getByTestId('menu-archive-btn').click();
+    await archivePromise;
+    await expect(item).not.toBeVisible();
+
+    const restorePromise = page.waitForResponse('**/api/prompts/*');
+    await page.getByTestId('sidebar-undo-archive').click();
+    const restoreResp = await restorePromise;
+    expect(restoreResp.request().postDataJSON()).toEqual({ archived: false });
+
+    await expect(item).toBeVisible();
+    await expect(page.getByTestId('sidebar-archived-notice')).toHaveCount(0);
+
+    // 恢复已落库：刷新后节点仍在列表里
+    const afterReload = page.waitForResponse('**/api/prompts*');
+    await page.reload();
+    await afterReload;
+    await expect(page.getByTestId(`sidebar-item-${nodeId}`)).toBeVisible();
   });
 
   test('banana lab overlap - sidebar header should contain title', async ({ page }) => {

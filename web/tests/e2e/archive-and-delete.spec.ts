@@ -110,7 +110,7 @@ async function getPromptTree(request: APIRequestContext, nodeId: string): Promis
   return (await response.json()) as PromptTreePayload;
 }
 
-test('task-9: 结果软删后常规视图消失', async ({ page }) => {
+test('task-9: 结果软删后常规视图消失', async ({ page, request }) => {
   await page.goto('/txt2img');
 
   await setPromptViaSdkModal(page, unique('task-9-soft-delete'));
@@ -126,17 +126,40 @@ test('task-9: 结果软删后常规视图消失', async ({ page }) => {
   const beforeDeleteButtonCount = await page.locator('[data-testid^="result-delete-button-"]').count();
   expect(beforeDeleteButtonCount).toBeGreaterThan(0);
 
-  page.once('dialog', async (dialog) => {
-    await dialog.accept();
-  });
-
   const deleteButton = page.locator('[data-testid^="result-delete-button-"]').first();
   await expect(deleteButton).toBeVisible();
   const deleteButtonTestId = await deleteButton.getAttribute('data-testid');
   const resultId = deleteButtonTestId?.replace('result-delete-button-', '');
-  await deleteButton.click({ force: true });
-  await expect(deleteButton).toHaveCount(0);
+  expect(resultId).toBeTruthy();
+  const resultDeleteButton = page.getByTestId(`result-delete-button-${resultId}`);
+  const confirmButton = page.getByTestId(`result-delete-${resultId}-confirm`);
+  const cancelButton = page.getByTestId(`result-delete-${resultId}-cancel`);
+
+  // 原地两步确认：第一次点击只换出「确认删除」+「取消」，取消后结果还在
+  await resultDeleteButton.click({ force: true });
+  await expect(confirmButton).toBeVisible();
+  await expect(cancelButton).toBeVisible();
+  await expect(cancelButton).toBeFocused();
+  await cancelButton.click();
+  await expect(confirmButton).toHaveCount(0);
+  await expect(resultDeleteButton).toHaveCount(1);
+  expect((await getNode(request, nodeId!)).results?.find((r) => r.id === resultId)?.status).toBe('active');
+
+  // Esc 同样回到初始状态
+  await resultDeleteButton.click({ force: true });
+  await expect(confirmButton).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirmButton).toHaveCount(0);
+  await expect(resultDeleteButton).toHaveCount(1);
+
+  // 再点删除并确认，结果被删
+  await resultDeleteButton.click({ force: true });
+  const deleteResponse = page.waitForResponse((resp) => resp.url().includes(`/api/results/${resultId}`) && resp.request().method() === 'DELETE');
+  await confirmButton.click();
+  await deleteResponse;
+  await expect(resultDeleteButton).toHaveCount(0);
   await expect(page.locator('[data-testid^="result-delete-button-"]')).toHaveCount(beforeDeleteButtonCount - 1);
+  expect((await getNode(request, nodeId!)).results?.some((r) => r.id === resultId && r.status === 'active')).toBeFalsy();
 
   await writeEvidenceScreenshot(page, 'task-9-soft-delete.png');
   await writeEvidenceJSON('task-9-soft-delete.json', {

@@ -7,6 +7,7 @@ import { ModelSelector } from '../components/ModelSelector';
 import { ParamPanel } from '../components/ParamPanel';
 import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
+import { InlineConfirm } from '../components/InlineConfirm';
 import { generateButtonClass, primaryButtonClass, quietButtonClass, secondaryButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary } from '@xgfan/prompt-editor';
 import '@xgfan/prompt-editor/style.css';
@@ -41,6 +42,9 @@ export function Img2ImgPage() {
   const isDirty = prompt.trim() !== baselinePrompt.trim();
   const [previewImage, setPreviewImage] = useState<Image | null>(null);
   const [showDeleteNodeModal, setShowDeleteNodeModal] = useState(false);
+  const [deleteNodeError, setDeleteNodeError] = useState<string | null>(null);
+  const [confirmingResultId, setConfirmingResultId] = useState<string | null>(null);
+  const [resultDeleteError, setResultDeleteError] = useState<{ resultId: string; message: string } | null>(null);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isReadOnly, setIsReadOnly] = useState(false);
@@ -366,15 +370,16 @@ export function Img2ImgPage() {
     }
   };
 
-  const handleDeleteResult = async (resultId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this result?')) return;
-
+  const handleDeleteResult = async (resultId: string) => {
+    setConfirmingResultId(null);
     try {
       await api.deleteResult(resultId);
       setResults(prev => prev.filter(r => r.id !== resultId));
     } catch (err) {
-      alert('Failed to delete result');
+      setResultDeleteError({
+        resultId,
+        message: `Failed to delete result: ${err instanceof Error ? err.message : String(err)}`,
+      });
     }
   };
 
@@ -392,7 +397,7 @@ export function Img2ImgPage() {
       });
       clearSelectedNode();
     } catch (err) {
-      alert('Failed to delete prompt node');
+      setDeleteNodeError(`Failed to delete prompt node: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -624,6 +629,12 @@ export function Img2ImgPage() {
               </button>
             </div>
 
+            {deleteNodeError && (
+              <p role="alert" data-testid="delete-node-error" className="mt-4 text-joy-err-text break-words">
+                {deleteNodeError}
+              </p>
+            )}
+
             <div className="mt-6 flex justify-end">
               <button
                 type="button"
@@ -741,7 +752,10 @@ export function Img2ImgPage() {
                      <button
                        type="button"
                        data-testid="prompt-delete-button"
-                       onClick={() => setShowDeleteNodeModal(true)}
+                       onClick={() => {
+                         setDeleteNodeError(null);
+                         setShowDeleteNodeModal(true);
+                       }}
                        className="inline-flex size-(--joy-control-sm) items-center justify-center text-joy-muted hover:text-joy-err-text transition-colors rounded-md hover:bg-joy-err-soft"
                        title="Delete Prompt Node"
                      >
@@ -873,11 +887,26 @@ export function Img2ImgPage() {
                             loading="lazy"
                           />
                         </div>
-                        {img.resultId && (
+                        {img.resultId && confirmingResultId === img.resultId && (
+                           <InlineConfirm
+                             className="absolute top-2 right-2 left-2 z-10"
+                             size="sm"
+                             confirmLabel="Confirm Delete"
+                             cancelLabel="Cancel"
+                             testId={`result-delete-${img.resultId}`}
+                             onConfirm={() => handleDeleteResult(img.resultId!)}
+                             onCancel={() => setConfirmingResultId(null)}
+                           />
+                        )}
+                        {img.resultId && confirmingResultId !== img.resultId && (
                            <button
                              type="button"
                              data-testid={`result-delete-button-${img.resultId}`}
-                             onClick={(e) => handleDeleteResult(img.resultId!, e)}
+                             onClick={(e) => {
+                               e.stopPropagation();
+                               setResultDeleteError(null);
+                               setConfirmingResultId(img.resultId!);
+                             }}
                              className="absolute top-2 right-2 inline-flex size-(--joy-control) items-center justify-center bg-joy-surface hover:bg-joy-err-soft text-joy-muted hover:text-joy-err-text border border-joy-border-strong rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-[opacity,color,background-color] z-10"
                              title="Delete Result"
                            >
@@ -885,6 +914,11 @@ export function Img2ImgPage() {
                                <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                              </svg>
                            </button>
+                        )}
+                        {resultDeleteError && resultDeleteError.resultId === img.resultId && (
+                           <p role="alert" className="absolute inset-x-2 bottom-2 z-10 rounded-md border border-joy-err bg-joy-surface px-2 py-1 text-xs text-joy-err-text break-words">
+                             {resultDeleteError.message}
+                           </p>
                         )}
                     </div>
                   ))

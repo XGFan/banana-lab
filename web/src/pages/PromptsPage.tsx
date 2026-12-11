@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -18,6 +18,7 @@ import { GraphControls } from '../components/prompt-tree/Controls';
 import { GenerateWithModelModal } from '../components/prompt-tree/GenerateWithModelModal';
 
 const NODE_WIDTH = 280; // w-64 (256) + margin
+const UNDO_TIMEOUT_MS = 5000;
 const LAYER_HEIGHT = 200;
 
 // Layout algorithm
@@ -94,76 +95,132 @@ function PromptsPageContent() {
   const [generateModalNodeId, setGenerateModalNodeId] = useState<string | undefined>();
   const generateModalNode = allApiNodes.find((n) => n.id === generateModalNodeId);
 
+  // Inline rename on the canvas node title, plus errors shown next to where the action happened:
+  // nodeError on the node card (rename, reroll), actionError under the toolbar (pin, archive, delete).
+  const [renamingNodeId, setRenamingNodeId] = useState<string | undefined>();
+  const [nodeError, setNodeError] = useState<{ nodeId: string; message: string } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const renameInFlightRef = useRef(false);
+  // Archiving runs without confirmation; the toolbar then offers 撤销 for a few seconds.
+  const [archivedNotice, setArchivedNotice] = useState<{ nodeId: string; status: 'archived' | 'restoring' | 'error'; message?: string } | null>(null);
+
+  useEffect(() => {
+    if (archivedNotice?.status !== 'archived') return;
+    const timer = window.setTimeout(() => setArchivedNotice(null), UNDO_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [archivedNotice]);
+
   // Actions
-  const handleRename = async () => {
+  const handleRename = () => {
     if (!selectedNodeId) return;
-    const node = allApiNodes.find(n => n.id === selectedNodeId);
-    if (!node) return;
-    
-    const newTitle = window.prompt('请输入新标题', node.title);
-    if (newTitle !== null && newTitle !== node.title) {
-      try {
-        await api.updatePrompt(selectedNodeId, { title: newTitle });
-        // Optimistic update
-        setAllApiNodes(prev => prev.map(n => n.id === selectedNodeId ? { ...n, title: newTitle } : n));
-      } catch (err) {
-        console.error(err);
-        alert('重命名失败');
-      }
-    }
+    setArchivedNotice(null);
+    setActionError(null);
+    setNodeError(null);
+    setRenamingNodeId(selectedNodeId);
   };
+
+  const handleRenameCancel = useCallback(() => {
+    setRenamingNodeId(undefined);
+    setNodeError(null);
+  }, []);
+
+  // Enter and blur both save; Esc cancels (same as the sidebar's inline rename).
+  const handleRenameSubmit = useCallback(async (nodeId: string, newTitle: string) => {
+    const node = allApiNodes.find(n => n.id === nodeId);
+    if (!node || !newTitle.trim() || newTitle === node.title) {
+      handleRenameCancel();
+      return;
+    }
+    if (renameInFlightRef.current) return;
+    renameInFlightRef.current = true;
+    try {
+      await api.updatePrompt(nodeId, { title: newTitle });
+      setAllApiNodes(prev => prev.map(n => n.id === nodeId ? { ...n, title: newTitle } : n));
+      setRenamingNodeId(undefined);
+      setNodeError(null);
+    } catch (err) {
+      console.error(err);
+      setNodeError({ nodeId, message: `重命名失败：${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      renameInFlightRef.current = false;
+    }
+  }, [allApiNodes, handleRenameCancel]);
 
   const handlePin = async () => {
     if (!selectedNodeId) return;
     const node = allApiNodes.find(n => n.id === selectedNodeId);
     if (!node) return;
 
+    setArchivedNotice(null);
+    setActionError(null);
     try {
       await api.updatePrompt(selectedNodeId, { pinned: !node.pinned });
       setAllApiNodes(prev => prev.map(n => n.id === selectedNodeId ? { ...n, pinned: !node.pinned } : n));
     } catch (err) {
       console.error(err);
-      alert('操作失败');
+      setActionError(`${node.pinned ? '取消置顶' : '置顶'}失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
+  // Archiving is undoable, so it runs without confirmation and leaves 已归档 · 撤销 under the toolbar.
   const handleArchive = async () => {
     if (!selectedNodeId) return;
     const node = allApiNodes.find(n => n.id === selectedNodeId);
     if (!node) return;
 
     const isArchived = !!node.archived_at;
-    if (!isArchived && !window.confirm('确定要归档此节点吗？')) return;
-
+    setArchivedNotice(null);
+    setActionError(null);
     try {
       await api.updatePrompt(selectedNodeId, { archived: !isArchived });
       // Reload logic is simpler than optimistic update for archive time, but let's try strict update
       const now = new Date().toISOString();
       setAllApiNodes(prev => prev.map(n => n.id === selectedNodeId ? { ...n, archived_at: isArchived ? undefined : now } : n));
+      if (!isArchived) {
+        setArchivedNotice({ nodeId: selectedNodeId, status: 'archived' });
+      }
       if (!isArchived && !showArchived) {
         setSelectedNodeId(undefined); // Deselect if hiding
       }
     } catch (err) {
       console.error(err);
-      alert('操作失败');
+      setActionError(`${isArchived ? '取消归档' : '归档'}失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
+  const handleUndoArchive = async () => {
+    if (!archivedNotice || archivedNotice.status !== 'archived') return;
+    const notice = archivedNotice;
+    setArchivedNotice({ ...notice, status: 'restoring' });
+    try {
+      await api.updatePrompt(notice.nodeId, { archived: false });
+      setAllApiNodes(prev => prev.map(n => n.id === notice.nodeId ? { ...n, archived_at: undefined } : n));
+      setArchivedNotice(null);
+    } catch (err) {
+      console.error(err);
+      setArchivedNotice({ ...notice, status: 'error', message: `撤销失败：${err instanceof Error ? err.message : String(err)}` });
+    }
+  };
+
+  // Called after the in-place two-step confirmation in GraphControls.
   const handleDelete = async () => {
     if (!selectedNodeId) return;
-    if (!window.confirm('确定要永久删除此节点吗？该操作不可恢复。')) return;
 
+    setArchivedNotice(null);
+    setActionError(null);
     try {
       await api.deletePrompt(selectedNodeId);
       setAllApiNodes(prev => prev.filter(n => n.id !== selectedNodeId));
       setSelectedNodeId(undefined);
     } catch (err) {
       console.error(err);
-      alert('删除失败');
+      setActionError(`删除失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
   const handleRerollGroup = useCallback(async (nodeId: string, modelId: string, latestParams: Record<string, unknown>) => {
+    setArchivedNotice(null);
+    setNodeError(null);
     try {
       await api.reroll(nodeId, { model: modelId, params: latestParams });
       // Refresh results for this node if it's selected
@@ -174,7 +231,7 @@ function PromptsPageContent() {
       }
     } catch (err) {
       console.error('Reroll failed', err);
-      alert('Reroll failed');
+      setNodeError({ nodeId, message: `Reroll 失败：${err instanceof Error ? err.message : String(err)}` });
     }
   }, [selectedNodeId]);
 
@@ -308,6 +365,10 @@ function PromptsPageContent() {
               models: isSelected ? allModels : undefined,
               onRerollGroup: handleRerollGroup,
               onGenerateWithModel: setGenerateModalNodeId,
+              isRenaming: n.id === renamingNodeId,
+              onRename: handleRenameSubmit,
+              onRenameCancel: handleRenameCancel,
+              error: nodeError?.nodeId === n.id ? nodeError.message : undefined,
             },
           });
           
@@ -327,13 +388,22 @@ function PromptsPageContent() {
       }
     });
 
-    setNodes(flowNodes);
+    // Keep React Flow's measured size: a node object without it is hidden until re-measured,
+    // which drops focus from the inline rename input that mounts in the same render.
+    setNodes((prev) => flowNodes.map((n) => {
+      const measured = prev.find((p) => p.id === n.id)?.measured;
+      return measured ? { ...n, measured } : n;
+    }));
     setEdges(flowEdges);
 
-  }, [allApiNodes, modeFilter, showArchived, selectedNodeId, selectedNodeResults, allModels, handleRerollGroup, setNodes, setEdges]);
+  }, [allApiNodes, modeFilter, showArchived, selectedNodeId, selectedNodeResults, allModels, handleRerollGroup, renamingNodeId, handleRenameSubmit, handleRenameCancel, nodeError, setNodes, setEdges]);
 
   // Selection handler — also fetch results for model-grouped display
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
+    if (node.id !== selectedNodeId) {
+      setRenamingNodeId(undefined);
+      setActionError(null);
+    }
     setSelectedNodeId(node.id);
     setSelectedNodeResults([]);
     api.getNode(node.id).then(({ results }) => {
@@ -341,11 +411,13 @@ function PromptsPageContent() {
     }).catch(() => {
       // silently degrade — results are optional display
     });
-  }, []);
+  }, [selectedNodeId]);
 
   const onPaneClick = useCallback(() => {
     setSelectedNodeId(undefined);
     setSelectedNodeResults([]);
+    setRenamingNodeId(undefined);
+    setActionError(null);
   }, []);
 
   const selectedNode = allApiNodes.find(n => n.id === selectedNodeId);
@@ -374,6 +446,9 @@ function PromptsPageContent() {
         onDelete={handleDelete}
         isPinned={selectedNode?.pinned}
         isArchived={!!selectedNode?.archived_at}
+        error={actionError}
+        archivedNotice={archivedNotice}
+        onUndoArchive={handleUndoArchive}
       />
       
       {loading && allApiNodes.length === 0 && (

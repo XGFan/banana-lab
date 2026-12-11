@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import { useNavigate } from 'react-router-dom';
 import type { PromptNode as APINode, Result, ModelInfo } from '../../lib/api';
@@ -15,6 +16,11 @@ export type PromptNodeData = {
   onRename?: (id: string, title: string) => void;
   onRerollGroup?: (nodeId: string, modelId: string, latestParams: Record<string, unknown>) => void;
   onGenerateWithModel?: (nodeId: string) => void;
+  // Inline rename: the title turns into an input while isRenaming is set.
+  isRenaming?: boolean;
+  onRenameCancel?: () => void;
+  // Failure of an action on this node (rename, reroll), shown on the card.
+  error?: string;
 };
 
 export type AppNode = Node<PromptNodeData, 'promptNode'>;
@@ -54,9 +60,17 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <h3 className="font-semibold leading-(--joy-title-sm-leading) text-joy-fg truncate" title={node.title || 'Untitled'}>
-              {node.title || 'Untitled'}
-            </h3>
+            {data.isRenaming ? (
+              <TitleInput
+                initialTitle={node.title}
+                onSubmit={(title) => data.onRename?.(node.id, title)}
+                onCancel={() => data.onRenameCancel?.()}
+              />
+            ) : (
+              <h3 className="font-semibold leading-(--joy-title-sm-leading) text-joy-fg truncate" title={node.title || 'Untitled'}>
+                {node.title || 'Untitled'}
+              </h3>
+            )}
             {isPinned && (
               <span className="text-xs text-joy-muted border border-joy-border-strong px-1.5 py-0.5 rounded-sm">Pinned</span>
             )}
@@ -64,6 +78,11 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
               <span className="text-xs text-joy-muted border border-joy-border-strong px-1.5 py-0.5 rounded-sm">Archived</span>
             )}
           </div>
+          {data.error && (
+            <p role="alert" data-testid={`node-error-${node.id}`} className="mt-1 text-xs text-joy-err-text break-words">
+              {data.error}
+            </p>
+          )}
           <p className="mt-1 text-xs text-joy-muted line-clamp-2 whitespace-pre-line font-(family-name:--joy-font-mono) break-words" title={node.prompt}>
             {node.prompt}
           </p>
@@ -132,5 +151,45 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
 
       <Handle type="source" position={Position.Bottom} />
     </div>
+  );
+}
+
+function TitleInput({ initialTitle, onSubmit, onCancel }: { initialTitle: string; onSubmit: (title: string) => void; onCancel: () => void }) {
+  const [value, setValue] = useState(initialTitle);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Enter has already saved and Esc cancels; a blur fired after either must not save again.
+  const skipBlurRef = useRef(false);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      aria-label="节点标题"
+      data-testid="node-title-input"
+      value={value}
+      onChange={(e) => {
+        skipBlurRef.current = false;
+        setValue(e.target.value);
+      }}
+      onBlur={() => {
+        if (!skipBlurRef.current) onSubmit(value);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          skipBlurRef.current = true;
+          onSubmit(value);
+        } else if (e.key === 'Escape') {
+          skipBlurRef.current = true;
+          onCancel();
+        }
+      }}
+      onClick={(e) => e.stopPropagation()}
+      className="nodrag mr-2 h-(--joy-control-sm) min-w-0 flex-1 rounded-sm border border-joy-accent bg-joy-surface px-1.5 text-(length:--joy-input-font) font-normal text-joy-fg"
+    />
   );
 }
