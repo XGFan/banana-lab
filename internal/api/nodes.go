@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"banana-lab/internal/model"
+	"banana-lab/internal/service"
 )
 
 type NodesHandler struct {
@@ -49,7 +50,17 @@ func (h *NodesHandler) Get(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{"node": node, "images": images, "results": results})
+	referenceImages := []model.Asset{}
+	if node.Mode == model.PromptModeImg2Img {
+		assets, err := service.NodeReferenceAssets(h.DB, node.ID)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "internal"})
+			return
+		}
+		referenceImages = assets
+	}
+
+	c.JSON(200, gin.H{"node": node, "images": images, "results": results, "reference_images": referenceImages})
 }
 
 func (h *NodesHandler) Delete(c *gin.Context) {

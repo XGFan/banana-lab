@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -944,6 +945,80 @@ func TestUpstreamFailure_502withUpstreamMessage(t *testing.T) {
 		}
 		if payload.Error != "upstream" || !strings.Contains(payload.Message, recorder.failBody) || payload.Node.ID == "" {
 			t.Fatalf("%s: unexpected payload: %#v", path, payload)
+		}
+	}
+}
+
+// An img2img node keeps its own copies of the reference images, so they survive a first
+// generation that failed upstream, and every reroll uses them whatever the model.
+func TestImg2ImgNodeKeepsReferenceImages(t *testing.T) {
+	router, db, storageRoot, recorder := setupGenerateRouterWithRecorder(t)
+	router.GET("/api/nodes/:id", (&NodesHandler{DB: db}).Get)
+
+	contents := []string{"first-reference", "second-reference"}
+	sourceIDs := make([]string, 0, len(contents))
+	for _, content := range contents {
+		relPath := filepath.Join("uploads", content+".png")
+		if err := os.MkdirAll(filepath.Join(storageRoot, "uploads"), 0o755); err != nil {
+			t.Fatalf("mkdir uploads: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(storageRoot, relPath), []byte(content), 0o644); err != nil {
+			t.Fatalf("write reference: %v", err)
+		}
+		source := model.Image{ID: content, Origin: model.AssetOriginUploaded, FilePath: relPath}
+		if err := db.Create(&source).Error; err != nil {
+			t.Fatalf("create reference: %v", err)
+		}
+		sourceIDs = append(sourceIDs, source.ID)
+	}
+
+	recorder.failBody = `{"error":{"code":"moderation_blocked"}}`
+	failed := performJSONRequest(t, router, http.MethodPost, "/api/generate", map[string]any{
+		"mode":                model.PromptModeImg2Img,
+		"prompt":              "hello",
+		"model":               "gpt-image-2",
+		"reference_image_ids": sourceIDs,
+	})
+	if failed.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got: %d body=%s", failed.Code, failed.Body.String())
+	}
+	var failedPayload struct {
+		Node model.Node `json:"node"`
+	}
+	if err := json.NewDecoder(failed.Body).Decode(&failedPayload); err != nil {
+		t.Fatalf("decode failed response: %v", err)
+	}
+	recorder.failBody = ""
+	nodeID := failedPayload.Node.ID
+
+	nodeRec := performJSONRequest(t, router, http.MethodGet, "/api/nodes/"+nodeID, nil)
+	var nodePayload struct {
+		ReferenceImages []model.Asset `json:"reference_images"`
+	}
+	if err := json.NewDecoder(nodeRec.Body).Decode(&nodePayload); err != nil {
+		t.Fatalf("decode node response: %v", err)
+	}
+	if len(nodePayload.ReferenceImages) != len(contents) {
+		t.Fatalf("expected %d reference images, got: %#v", len(contents), nodePayload.ReferenceImages)
+	}
+	for i, content := range contents {
+		data, err := os.ReadFile(filepath.Join(storageRoot, nodePayload.ReferenceImages[i].FilePath))
+		if err != nil || string(data) != content {
+			t.Fatalf("reference %d: got %q, err=%v", i, data, err)
+		}
+	}
+
+	firstReference := base64.StdEncoding.EncodeToString([]byte(contents[0]))
+	for _, step := range []struct{ model, path, sent string }{
+		{"gpt-image-2", "/images/edits", contents[0]},
+		{"gemini-3-pro-image", "/chat/completions", firstReference},
+	} {
+		rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{"model": step.model})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s reroll failed: %d body=%s", step.model, rec.Code, rec.Body.String())
+		}
+		if recorder.lastPath() != step.path || !bytes.Contains(recorder.bodies[len(recorder.bodies)-1], []byte(step.sent)) {
+			t.Fatalf("%s reroll did not send the reference image (path %s)", step.model, recorder.lastPath())
 		}
 	}
 }

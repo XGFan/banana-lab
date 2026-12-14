@@ -136,7 +136,7 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 	var sourceAssetID *string
 	var sourceDomain *string
 	if mode == model.PromptModeImg2Img && len(referenceImageIDs) > 0 {
-		copiedIDs, copiedAssets, sourceDataURL, srcAssetID, srcDomain, err := copyReferenceAssetsForImg2Img(s.DB, s.Storage, mode, targetNode.ID, referenceImageIDs)
+		copiedIDs, copiedAssets, sourceDataURL, srcAssetID, srcDomain, err := copyReferenceAssetsForImg2Img(s.DB, s.Storage, targetNode.ID, referenceImageIDs)
 		if err != nil {
 			return GenerateResponse{}, err
 		}
@@ -364,6 +364,17 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 	if latestOK && latest.ModelID == effectiveModel {
 		referenceImageIDs = append([]string(nil), []string(latest.ReferenceImageIDs)...)
 	}
+	// Another model, or a node whose first generation failed, has no such result:
+	// use the node's own copies instead of silently dropping the reference images.
+	if len(referenceImageIDs) == 0 && mode == model.PromptModeImg2Img {
+		assets, err := NodeReferenceAssets(s.DB, targetNode.ID)
+		if err != nil {
+			return GenerateResponse{}, err
+		}
+		for _, asset := range assets {
+			referenceImageIDs = append(referenceImageIDs, asset.ID)
+		}
+	}
 
 	var sourceImageDataURL *string
 	var sourceAssetID *string
@@ -551,7 +562,22 @@ func buildSourceAssetDataURL(db *gorm.DB, store storage.Storage, sourceID string
 	return dataURL, nil, &domain, nil
 }
 
-func copyReferenceAssetsForImg2Img(db *gorm.DB, store storage.Storage, mode, nodeID string, referenceIDs []string) ([]string, []model.Asset, string, *string, *string, error) {
+// referenceInputDir holds an img2img node's own copies of its reference images.
+func referenceInputDir(nodeID string) string {
+	return filepath.Join("images", model.PromptModeImg2Img, "inputs", nodeID)
+}
+
+// NodeReferenceAssets returns the reference images copied for an img2img node when it was
+// created, in submitted order. They exist even when the node has no result.
+func NodeReferenceAssets(db *gorm.DB, nodeID string) ([]model.Asset, error) {
+	assets := []model.Asset{}
+	err := db.Where("file_path LIKE ?", filepath.Join(referenceInputDir(nodeID), "%")).
+		Order("created_at asc, rowid asc").
+		Find(&assets).Error
+	return assets, err
+}
+
+func copyReferenceAssetsForImg2Img(db *gorm.DB, store storage.Storage, nodeID string, referenceIDs []string) ([]string, []model.Asset, string, *string, *string, error) {
 	trimmedReferenceIDs := make([]string, 0, len(referenceIDs))
 	for _, referenceID := range referenceIDs {
 		trimmed := strings.TrimSpace(referenceID)
@@ -563,7 +589,7 @@ func copyReferenceAssetsForImg2Img(db *gorm.DB, store storage.Storage, mode, nod
 		return nil, nil, "", nil, nil, nil
 	}
 
-	relDir := filepath.Join("images", mode, "inputs", nodeID)
+	relDir := referenceInputDir(nodeID)
 	copiedAssetIDs := make([]string, 0, len(trimmedReferenceIDs))
 	copiedAssets := make([]model.Asset, 0, len(trimmedReferenceIDs))
 	var sourceImageDataURL string

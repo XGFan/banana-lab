@@ -259,6 +259,9 @@ function PromptsPageContent() {
 
   const handleGenerateWithModelSubmit = useCallback(async (modelId: string, params: Record<string, unknown>) => {
     if (!generateModalNode) return;
+    const referenceImages = generateModalNode.mode === 'img2img'
+      ? (await api.getNode(generateModalNode.id)).reference_images ?? []
+      : [];
     await api.generate({
       mode: generateModalNode.mode,
       parent_node_id: generateModalNode.id,
@@ -266,7 +269,7 @@ function PromptsPageContent() {
       fragments: Array.isArray(generateModalNode.fragments) ? undefined : generateModalNode.fragments,
       model: modelId,
       params,
-      reference_image_ids: [],
+      reference_image_ids: referenceImages.map((img) => img.id),
     });
     // Refresh results if this node is selected
     if (generateModalNode.id === selectedNodeId) {

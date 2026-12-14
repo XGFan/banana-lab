@@ -112,12 +112,11 @@ describe('Img2ImgPage UI', () => {
   });
 
   it('uses reroll endpoint when prompt not dirty and node selected', async () => {
-    const mockImage: Image = { id: 'img-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' };
-    vi.mocked(api.upload).mockResolvedValue({ image: mockImage });
     vi.mocked(api.getNode).mockResolvedValue({
-      node: { id: 'node-1', prompt: 'keep same', reference_image_ids: [] },
+      node: { id: 'node-1', prompt: 'keep same' },
       images: [],
       results: [],
+      reference_images: [{ id: 'img-ref-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' }],
     } as unknown as NodeResponse);
     vi.mocked(api.reroll).mockResolvedValue({
       node: { id: 'node-1', prompt: 'keep same' },
@@ -138,15 +137,7 @@ describe('Img2ImgPage UI', () => {
     // Ensure prompt is loaded
     expect(screen.getByTestId('prompt')).toHaveValue('keep same');
 
-    // To verify reroll, we must ensure NOT dirty.
-    // Initial load: prompt = 'keep same', baseline = 'keep same'. isDirty = false.
-    // We need at least one reference image to generate/reroll.
-    
-    const fileInput = screen.getByTestId('file-input');
-    fireEvent.change(fileInput, {
-      target: { files: [new File([''], 'test1.png', { type: 'image/png' })] },
-    });
-
+    // To verify reroll, we must ensure NOT dirty: prompt and reference images both match the node.
     await waitFor(() => {
       expect(screen.getByAltText('ref-img-1')).toBeInTheDocument();
     });
@@ -229,18 +220,16 @@ describe('Img2ImgPage UI', () => {
 
   it('handles fork flow correctly: prefill, open modal, and maintain parent semantics', async () => {
     vi.mocked(api.getNode).mockResolvedValue({
-      node: { id: 'source-id', prompt: 'source prompt', reference_image_ids: ['img-ref-1'] },
+      node: { id: 'source-id', prompt: 'source prompt' },
       images: [{ id: 'img-1', file_path: '/src.png' }],
       results: [{ id: 'r-1', image_id: 'img-1' }],
+      reference_images: [{ id: 'img-ref-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' }],
     } as unknown as NodeResponse);
     vi.mocked(api.generate).mockResolvedValue({
       node: { id: 'forked-id', prompt: 'forked prompt' },
       images: [],
       results: [],
     } as unknown as GenerateResponse);
-    vi.mocked(api.listLibrary).mockResolvedValue([
-        { id: 'img-ref-1', file_path: '/path/1.png', created_at: '', origin: 'uploaded' }
-    ]);
 
     render(
       <MemoryRouter initialEntries={['/?node_id=source-id']}>
@@ -273,7 +262,8 @@ describe('Img2ImgPage UI', () => {
     await waitFor(() => {
       expect(api.generate).toHaveBeenCalledWith(expect.objectContaining({ 
         parent_node_id: 'source-id',
-        prompt: 'new prompt' 
+        prompt: 'new prompt',
+        reference_image_ids: ['img-ref-1'],
       }));
     });
   });

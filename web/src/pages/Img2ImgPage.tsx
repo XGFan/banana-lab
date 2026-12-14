@@ -29,6 +29,8 @@ export function Img2ImgPage() {
   const [fragments, setFragments] = useState<PromptCollectionState | PromptFragment[]>([]);
   const [baselinePrompt, setBaselinePrompt] = useState('');
   const [sourceImages, setSourceImages] = useState<Image[]>([]);
+  // 当前节点已保存的参考图；增删参考图与改提示词一样，生成时新建节点而不是 reroll
+  const [baselineReferenceIds, setBaselineReferenceIds] = useState<string[]>([]);
   const [generatedImages, setGeneratedImages] = useState<Image[]>([]);
   const [results, setResults] = useState<Result[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -39,7 +41,8 @@ export function Img2ImgPage() {
   const [paramsSchema, setParamsSchema] = useState<ParamsSchema | null>(null);
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [fieldErrors, setFieldErrors] = useState<Array<{ path: string; message: string }>>([]);
-  const isDirty = prompt.trim() !== baselinePrompt.trim();
+  const referenceIds = sourceImages.map(img => img.id);
+  const isDirty = prompt.trim() !== baselinePrompt.trim() || referenceIds.join() !== baselineReferenceIds.join();
   const [previewImage, setPreviewImage] = useState<Image | null>(null);
   const [showDeleteNodeModal, setShowDeleteNodeModal] = useState(false);
   const [deleteNodeError, setDeleteNodeError] = useState<string | null>(null);
@@ -77,6 +80,7 @@ export function Img2ImgPage() {
     setGeneratedImages([]);
     setResults([]);
     setSourceImages([]);
+    setBaselineReferenceIds([]);
   }, []);
 
   useEffect(() => {
@@ -194,40 +198,16 @@ export function Img2ImgPage() {
 
     if (action) return;
 
-    const restoreImages = async (ids: string[]) => {
-      if (!ids || ids.length === 0) return;
-      
-      const restored: Image[] = ids.map(id => ({
-        id,
-        file_path: '',
-        origin: 'uploaded',
-        created_at: ''
-      }));
-      setSourceImages(restored);
-
-      try {
-        const library = await api.listLibrary({ page: 1, limit: 100 });
-        const detailed = restored.map(placeholder => {
-          const found = library.find(img => img.id === placeholder.id);
-          return found || placeholder;
-        });
-        setSourceImages(detailed);
-      } catch {
-        // Keep the placeholders when library details can't be loaded; the reference ids are unaffected.
-      }
-    };
-
     if (nid) {
-      api.getPromptTree(nid).then(() => api.getNode(nid)).then(async ({ node, images, results }) => {
+      api.getPromptTree(nid).then(() => api.getNode(nid)).then(({ node, images, results, reference_images: referenceImages = [] }) => {
         setCurrentNodeId(node.id);
         setPrompt(node.prompt);
         setFragments(node.fragments || []);
         setBaselinePrompt(node.prompt);
         setGeneratedImages(images);
         setResults(results || []);
-        if (node.reference_image_ids) {
-          await restoreImages(node.reference_image_ids);
-        }
+        setSourceImages(referenceImages);
+        setBaselineReferenceIds(referenceImages.map(img => img.id));
       }).catch((err: unknown) => {
         const apiError = err as ApiError;
         if (apiError?.status === 404 && apiError?.code === 'not_found') {
@@ -324,13 +304,14 @@ export function Img2ImgPage() {
             fragments: Array.isArray(fragments) ? undefined : fragments,
             model: selectedModel,
             params,
-            reference_image_ids: sourceImages.map(img => img.id),
+            reference_image_ids: referenceIds,
           });
 
       setCurrentNodeId(res.node.id);
       setPrompt(res.node.prompt);
       setFragments(res.node.fragments || []);
       setBaselinePrompt(res.node.prompt);
+      setBaselineReferenceIds(referenceIds);
       setGeneratedImages(res.images);
       setResults(res.results || []);
       setSearchParams((prev) => {
@@ -347,6 +328,7 @@ export function Img2ImgPage() {
         const savedNode = apiErr.node;
         setCurrentNodeId(savedNode.id);
         setBaselinePrompt(savedNode.prompt);
+        setBaselineReferenceIds(referenceIds);
         if (savedNode.fragments) setFragments(savedNode.fragments as unknown as PromptCollectionState);
         setSearchParams((prev) => {
           const next = new URLSearchParams(prev);

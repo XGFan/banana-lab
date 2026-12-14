@@ -65,7 +65,6 @@ export interface PromptNode<TFragments = PromptCollectionState> {
   model_id?: string;
   seed?: number;
   steps?: number;
-  reference_image_ids?: string[];
   created_at: string;
   updated_at: string;
   deleted_at?: string;
@@ -133,6 +132,11 @@ export interface GenerateResponse {
   node: PromptNode<PromptFragment[]>;
   images: Image[];
   results?: Result[];
+}
+
+export interface NodeResponse extends GenerateResponse {
+  // The node's own copies of its reference images (img2img only).
+  reference_images?: Image[];
 }
 
 export interface PromptTreeResponse {
@@ -402,8 +406,8 @@ export const api = {
     });
   },
 
-  async getNode(id: string): Promise<{ node: PromptNode<PromptFragment[]>; images: Image[]; results?: Result[] }> {
-    return apiFetch<{ node: PromptNode<PromptFragment[]>; images: Image[]; results?: Result[] }>(`/api/nodes/${id}`);
+  async getNode(id: string): Promise<NodeResponse> {
+    return apiFetch<NodeResponse>(`/api/nodes/${id}`);
   },
 
   async reroll(id: string, options?: { request_id?: string; aspect_ratio?: string; image_size?: string; model?: string; params?: Record<string, unknown> }): Promise<GenerateResponse> {

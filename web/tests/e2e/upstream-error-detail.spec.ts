@@ -5,7 +5,7 @@ const apiBase = 'http://127.0.0.1:18080';
 // mock-llm 见到带这个标记的提示词返回 400，走真实后端的失败链路
 const rejectedPrompt = () => `mock:moderation_blocked ${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-type GeneratePayload = { node: { id: string }; images: Array<{ id: string; file_path: string }> };
+type GeneratePayload = { node: { id: string }; images: Array<{ id: string }> };
 
 async function generate(page: Page, mode: 'txt2img' | 'img2img', prompt: string, referenceImageIds: string[] = []) {
   return page.request.post(`${apiBase}/api/generate`, {
@@ -58,11 +58,8 @@ for (const mode of ['txt2img', 'img2img'] as const) {
 
     await page.goto(`/${mode}?node_id=${body.node.id}`);
     await expect(page.getByTestId('prompt')).toHaveValue(prompt);
-    if (mode === 'img2img') {
-      const image = await page.request.get(`${apiBase}/assets/${source.images[0].file_path}`);
-      await page.getByTestId('file-input').setInputFiles({ name: 'ref.png', mimeType: 'image/png', buffer: await image.body() });
-      await expect(page.getByTestId('reference-image')).toHaveCount(1);
-    }
+    // 首次生成就失败的节点没有结果，参考图仍然恢复
+    if (mode === 'img2img') await expect(page.getByTestId('reference-image')).toHaveCount(1);
     await page.getByTestId('generate').click();
 
     await expect(page.getByText('Failed to generate: upstream service error')).toBeVisible();
