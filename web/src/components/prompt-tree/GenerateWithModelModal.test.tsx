@@ -8,6 +8,7 @@ import type { ParamsSchema } from '../../lib/api';
 
 vi.mock('../../lib/api', async (importOriginal) => ({
   errorReason: (await importOriginal<typeof import('../../lib/api')>()).errorReason,
+  upstreamDetail: (await importOriginal<typeof import('../../lib/api')>()).upstreamDetail,
   getModels: vi.fn().mockResolvedValue([
     { id: 'gpt-image-2', label: 'GPT Image 2', adapter: 'openai_images', enabled: true },
   ]),

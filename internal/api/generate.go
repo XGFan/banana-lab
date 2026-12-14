@@ -256,11 +256,7 @@ func (h *GenerateHandler) Handle(c *gin.Context) {
 		// committed before the upstream call failed), return it alongside the
 		// error so the client can navigate to the saved prompt.
 		if resp.Node.ID != "" {
-			c.JSON(502, gin.H{
-				"error":   "upstream",
-				"message": err.Error(),
-				"node":    resp.Node,
-			})
+			writeUpstreamError(c, err, resp.Node)
 			return
 		}
 		c.JSON(500, gin.H{"error": "internal"})
@@ -268,6 +264,12 @@ func (h *GenerateHandler) Handle(c *gin.Context) {
 	}
 
 	c.JSON(200, gin.H{"node": resp.Node, "images": resp.Images, "results": resp.Results})
+}
+
+// writeUpstreamError reports a failed upstream call. `message` is the upstream's
+// own error text; the web UI shows it only when the user opens the details.
+func writeUpstreamError(c *gin.Context, err error, node model.Node) {
+	c.JSON(502, gin.H{"error": "upstream", "message": err.Error(), "node": node})
 }
 
 func (h *GenerateHandler) Reroll(c *gin.Context) {
@@ -374,6 +376,10 @@ func (h *GenerateHandler) Reroll(c *gin.Context) {
 			return
 		}
 		c.Error(err)
+		if resp.Node.ID != "" {
+			writeUpstreamError(c, err, resp.Node)
+			return
+		}
 		c.JSON(500, gin.H{"error": "internal"})
 		return
 	}

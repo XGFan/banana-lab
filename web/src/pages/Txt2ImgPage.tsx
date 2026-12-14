@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, errorReason, getModels, fetchParamsSchema } from '../lib/api';
-import type { ApiError, Image, ModelInfo, ParamsSchema, Result, PromptFragment, PromptSnippet } from '../lib/api';
+import { api, errorReason, upstreamDetail, getModels, fetchParamsSchema } from '../lib/api';
+import type { ApiError, Failure, Image, ModelInfo, ParamsSchema, Result, PromptFragment, PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
 import { ModelSelector } from '../components/ModelSelector';
 import { ParamPanel } from '../components/ParamPanel';
 import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
+import { ErrorText } from '../components/ErrorText';
 import { InlineConfirm } from '../components/InlineConfirm';
 import { generateButtonClass, primaryButtonClass, quietButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary, type PromptEditorSaveData } from '@xgfan/prompt-editor';
@@ -49,7 +50,7 @@ export function Txt2ImgPage() {
   const [images, setImages] = useState<Image[]>([]);
   const [results, setResults] = useState<Result[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | Failure | null>(null);
 
   const [previewImage, setPreviewImage] = useState<Image | null>(null);
   const [showDeleteNodeModal, setShowDeleteNodeModal] = useState(false);
@@ -311,7 +312,7 @@ export function Txt2ImgPage() {
         setError(apiErr.fields[0].message);
       } else {
         setFieldErrors([]);
-        setError(`Failed to generate: ${errorReason(err, 'en')}`);
+        setError({ message: `Failed to generate: ${errorReason(err, 'en')}`, detail: upstreamDetail(err) });
       }
     } finally {
       setLoading(false);
@@ -713,7 +714,7 @@ export function Txt2ImgPage() {
                         )}
                         {error && (
                             <div data-testid="generate-error" className="text-joy-err-text text-center">
-                                {error}
+                                <ErrorText error={error} lang="en" />
                             </div>
                         )}
                      </div>

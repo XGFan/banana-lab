@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, errorReason, getModels, fetchParamsSchema, type ApiError, type Image, type ModelInfo, type ParamsSchema, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
+import { api, errorReason, upstreamDetail, getModels, fetchParamsSchema, type ApiError, type Failure, type Image, type ModelInfo, type ParamsSchema, type Result, type PromptFragment, type PromptSnippet } from '../lib/api';
 import { imageUrl } from '../lib/imageUrl';
 import { LibraryModal, type Filters } from '../components/LibraryModal';
 import { ModelSelector } from '../components/ModelSelector';
 import { ParamPanel } from '../components/ParamPanel';
 import { extractDefaults } from '../components/paramPanelUtils';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
+import { ErrorText } from '../components/ErrorText';
 import { InlineConfirm } from '../components/InlineConfirm';
 import { generateButtonClass, primaryButtonClass, quietButtonClass, secondaryButtonClass } from '../lib/buttonStyles';
 import { PromptEditorSDK, type PromptEditorValue, type PromptEditorSDKHandle, type PromptEditorLibrary, type PromptEditorSaveData } from '@xgfan/prompt-editor';
@@ -32,7 +33,7 @@ export function Img2ImgPage() {
   const [results, setResults] = useState<Result[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | Failure | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [paramsSchema, setParamsSchema] = useState<ParamsSchema | null>(null);
@@ -358,7 +359,7 @@ export function Img2ImgPage() {
         setError(apiErr.fields[0].message);
       } else {
         setFieldErrors([]);
-        setError(`Failed to generate: ${errorReason(err, 'en')}`);
+        setError({ message: `Failed to generate: ${errorReason(err, 'en')}`, detail: upstreamDetail(err) });
       }
     } finally {
       setIsGenerating(false);
@@ -668,7 +669,7 @@ export function Img2ImgPage() {
           
           {error && (
             <div className="bg-joy-err-soft border border-joy-err text-joy-err-text px-3 py-2 rounded-md">
-              {error}
+              <ErrorText error={error} lang="en" />
             </div>
           )}
 

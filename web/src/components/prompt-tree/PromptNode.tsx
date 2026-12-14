@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import { useNavigate } from 'react-router-dom';
-import type { PromptNode as APINode, Result, ModelInfo } from '../../lib/api';
+import type { Failure, PromptNode as APINode, Result, ModelInfo } from '../../lib/api';
+import { ErrorText } from '../ErrorText';
 
 export type PromptNodeData = {
   node: APINode;
@@ -21,7 +22,7 @@ export type PromptNodeData = {
   isRenaming?: boolean;
   onRenameCancel?: () => void;
   // Failure of an action on this node (rename, reroll), shown on the card.
-  error?: string;
+  error?: Failure;
 };
 
 export type AppNode = Node<PromptNodeData, 'promptNode'>;
@@ -80,9 +81,9 @@ export function PromptNode({ data }: NodeProps<AppNode>) {
             )}
           </div>
           {data.error && (
-            <p role="alert" data-testid={`node-error-${node.id}`} className="mt-1 text-xs text-joy-err-text break-words">
-              {data.error}
-            </p>
+            <div role="alert" data-testid={`node-error-${node.id}`} className="mt-1 text-xs text-joy-err-text break-words">
+              <ErrorText error={data.error} />
+            </div>
           )}
           <p className="mt-1 text-xs text-joy-muted line-clamp-2 whitespace-pre-line font-(family-name:--joy-font-mono) break-words" title={node.prompt}>
             {node.prompt}

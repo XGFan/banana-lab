@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { errorReason, getModels, fetchParamsSchema, type ModelInfo, type ParamsSchema } from '../../lib/api';
+import { errorReason, upstreamDetail, getModels, fetchParamsSchema, type Failure, type ModelInfo, type ParamsSchema } from '../../lib/api';
+import { ErrorText } from '../ErrorText';
 import { ModelSelector } from '../ModelSelector';
 import { ParamPanel } from '../ParamPanel';
 import { extractDefaults } from '../paramPanelUtils';
@@ -22,7 +23,7 @@ export function GenerateWithModelModal({
   const [paramsSchema, setParamsSchema] = useState<ParamsSchema | null>(null);
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
 
   useEffect(() => {
     getModels().then((ms) => {
@@ -63,7 +64,7 @@ export function GenerateWithModelModal({
       await onSubmit(selectedModel, params);
       onClose();
     } catch (err) {
-      setError(`Failed to generate: ${errorReason(err, 'en')}`);
+      setError({ message: `Failed to generate: ${errorReason(err, 'en')}`, detail: upstreamDetail(err) });
     } finally {
       setSubmitting(false);
     }
@@ -95,7 +96,7 @@ export function GenerateWithModelModal({
 
           {error && (
             <div className="text-joy-err-text bg-joy-err-soft border border-joy-err rounded-md px-3 py-2">
-              {error}
+              <ErrorText error={error} lang="en" />
             </div>
           )}
 

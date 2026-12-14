@@ -230,6 +230,18 @@ export function errorReason(err: unknown, lang: ErrorLang = 'zh'): string {
   return UNKNOWN_REASON[lang];
 }
 
+// What a failed action shows: a short reason, plus the upstream's own error text opened on demand.
+export interface Failure {
+  message: string;
+  detail?: string;
+}
+
+// The upstream's error text behind an 'upstream' failure; other errors have no detail to show.
+export function upstreamDetail(err: unknown): string | undefined {
+  const apiError = err as ApiError | undefined;
+  return apiError?.code === 'upstream' ? apiError.serverMessage : undefined;
+}
+
 async function apiFetch<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
 

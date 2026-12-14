@@ -12,7 +12,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import { api, errorReason, getModels, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
+import { api, errorReason, upstreamDetail, getModels, type Failure, type ModelInfo, type PromptNode as APINode, type PromptMode, type Result } from '../lib/api';
 import { PromptNode, type AppNode } from '../components/prompt-tree/PromptNode';
 import { GraphControls, type ArchivedNoticeView } from '../components/prompt-tree/Controls';
 import { GenerateWithModelModal } from '../components/prompt-tree/GenerateWithModelModal';
@@ -104,7 +104,7 @@ function PromptsPageContent() {
   // Inline rename on the canvas node title, plus errors shown next to where the action happened:
   // nodeError on the node card (rename, reroll), actionError under the toolbar (pin, archive, delete).
   const [renamingNodeId, setRenamingNodeId] = useState<string | undefined>();
-  const [nodeError, setNodeError] = useState<{ nodeId: string; message: string } | null>(null);
+  const [nodeError, setNodeError] = useState<(Failure & { nodeId: string }) | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const renameInFlightRef = useRef(false);
   // Archiving runs without confirmation; the toolbar then offers 撤销 for a few seconds,
@@ -253,7 +253,7 @@ function PromptsPageContent() {
       }
     } catch (err) {
       console.error('Reroll failed', err);
-      setNodeError({ nodeId, message: `Reroll 失败：${errorReason(err)}` });
+      setNodeError({ nodeId, message: `Reroll 失败：${errorReason(err)}`, detail: upstreamDetail(err) });
     }
   }, [selectedNodeId]);
 
@@ -390,7 +390,7 @@ function PromptsPageContent() {
               isRenaming: n.id === renamingNodeId,
               onRename: handleRenameSubmit,
               onRenameCancel: handleRenameCancel,
-              error: nodeError?.nodeId === n.id ? nodeError.message : undefined,
+              error: nodeError?.nodeId === n.id ? nodeError : undefined,
             },
           });
           

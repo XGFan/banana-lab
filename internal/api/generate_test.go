@@ -92,6 +92,8 @@ type proxyRequestRecorder struct {
 	mu     sync.Mutex
 	paths  []string
 	bodies [][]byte
+	// failBody, when set, makes the upstream answer 400 with this body.
+	failBody string
 }
 
 func (r *proxyRequestRecorder) record(path string, body []byte) {
@@ -148,6 +150,11 @@ func setupGenerateRouterWithRecorder(t *testing.T) (*gin.Engine, *gorm.DB, strin
 		recorder.record(r.URL.Path, body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		w.Header().Set("Content-Type", "application/json")
+		if recorder.failBody != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, recorder.failBody)
+			return
+		}
 
 		switch r.URL.Path {
 		case "/images/generations", "/images/edits":
@@ -908,6 +915,36 @@ func TestReroll_withoutOverrides_usesLatestResultModelAndParams(t *testing.T) {
 	}
 	if proxyBody["size"] != "1024x1024" {
 		t.Fatalf("expected size reused from latest result, got: %#v", proxyBody["size"])
+	}
+}
+
+func TestUpstreamFailure_502withUpstreamMessage(t *testing.T) {
+	router, _, _, recorder := setupGenerateRouterWithRecorder(t)
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
+	recorder.failBody = `{"error":{"code":"moderation_blocked"}}`
+
+	generateBody := baseGenerateBody()
+	generateBody["model"] = "gpt-image-2"
+	generateBody["params"] = map[string]any{"size": "1024x1024"}
+	for path, body := range map[string]map[string]any{
+		"/api/generate":                      generateBody,
+		"/api/prompts/" + nodeID + "/reroll": {},
+	} {
+		rec := performJSONRequest(t, router, http.MethodPost, path, body)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("%s: expected 502, got: %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Error   string     `json:"error"`
+			Message string     `json:"message"`
+			Node    model.Node `json:"node"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+			t.Fatalf("%s: decode response: %v", path, err)
+		}
+		if payload.Error != "upstream" || !strings.Contains(payload.Message, recorder.failBody) || payload.Node.ID == "" {
+			t.Fatalf("%s: unexpected payload: %#v", path, payload)
+		}
 	}
 }
 

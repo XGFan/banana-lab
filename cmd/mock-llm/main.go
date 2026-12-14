@@ -183,6 +183,10 @@ func handleImagesGenerations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if handled := rejectByPrompt(w, req.Prompt); handled {
+		return
+	}
+
 	imageFile := selectImageByKey(req.Prompt, req.Size, false)
 	imageURL := buildImageURL(r, imageFile)
 	writeImagesResponse(w, openaiImagesResponse{
@@ -213,6 +217,10 @@ func handleImagesEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if handled := rejectByPrompt(w, prompt); handled {
+		return
+	}
+
 	imageFile := selectImageByKey(prompt, size, true)
 	imageURL := buildImageURL(r, imageFile)
 	writeImagesResponse(w, openaiImagesResponse{
@@ -238,6 +246,25 @@ func applyMockMode(w http.ResponseWriter, r *http.Request) bool {
 		time.Sleep(time.Duration(delayMs) * time.Millisecond)
 	}
 	return false
+}
+
+// rejectPromptMarker in a prompt makes the Images endpoints answer like OpenAI's
+// moderation rejection. The backend does not forward X-Mock-Mode, so E2E tests
+// use the prompt to trigger a real upstream failure.
+const rejectPromptMarker = "mock:moderation_blocked"
+
+func rejectByPrompt(w http.ResponseWriter, prompt string) bool {
+	if !strings.Contains(prompt, rejectPromptMarker) {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
+		"message": "Your request was rejected by the safety system.",
+		"type":    "image_generation_user_error",
+		"code":    "moderation_blocked",
+	}})
+	return true
 }
 
 func writeImagesResponse(w http.ResponseWriter, resp openaiImagesResponse) {

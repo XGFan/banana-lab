@@ -380,7 +380,8 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 
 	proxyImages, err := s.Proxy.Generate(ctx, effectiveModel, targetNode.Prompt, effectiveParams, sourceImageDataURL)
 	if err != nil {
-		return GenerateResponse{}, err
+		// Like HandleGenerate: a response carrying the node marks an upstream failure.
+		return GenerateResponse{Node: targetNode}, err
 	}
 
 	paramsJSON, err := marshalParamsJSON(effectiveParams)
