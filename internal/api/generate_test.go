@@ -911,6 +911,32 @@ func TestReroll_withoutOverrides_usesLatestResultModelAndParams(t *testing.T) {
 	}
 }
 
+func TestReroll_omitsDeletedResults(t *testing.T) {
+	router, db, _ := setupGenerateRouter(t)
+	nodeID := seedNodeForReroll(t, router, "gpt-image-2", map[string]any{"size": "1024x1024"})
+	var deleted model.Result
+	if err := db.Where("node_id = ?", nodeID).First(&deleted).Error; err != nil {
+		t.Fatalf("load seeded result: %v", err)
+	}
+	if err := db.Model(&deleted).Update("status", model.ResultStatusDeleted).Error; err != nil {
+		t.Fatalf("delete seeded result: %v", err)
+	}
+
+	rec := performJSONRequest(t, router, http.MethodPost, "/api/prompts/"+nodeID+"/reroll", map[string]any{"model": "gpt-image-2"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reroll failed: %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Results []model.Result `json:"results"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode reroll response: %v", err)
+	}
+	if len(payload.Results) != 1 || payload.Results[0].ID == deleted.ID {
+		t.Fatalf("expected only the new result, got: %#v", payload.Results)
+	}
+}
+
 func TestReroll_withModelOverride_switchesModel(t *testing.T) {
 	router, db, _, recorder := setupGenerateRouterWithRecorder(t)
 

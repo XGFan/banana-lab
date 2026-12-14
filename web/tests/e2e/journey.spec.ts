@@ -1,11 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
+import { resultsFor } from './helpers/results';
 
 test('user journey: txt2img to img2img', async ({ page }) => {
   test.setTimeout(60000);
 
   let lastNode: { id: string; [key: string]: unknown } | null = null;
   let generateCount = 0;
+  const generatedImages = () => [
+    {
+      id: `img-gen-${generateCount}`,
+      origin: 'generated',
+      file_path: `images/gen-${generateCount}.png`,
+      created_at: new Date().toISOString(),
+      width: 1024,
+      height: 1024,
+    },
+  ];
 
   await page.route('**/api/prompts*', async (route) => {
     const url = route.request().url();
@@ -22,17 +33,8 @@ test('user journey: txt2img to img2img', async ({ page }) => {
         await route.fulfill({
           json: {
             node: lastNode,
-            images: [
-              {
-                id: `img-gen-${generateCount}`,
-                origin: 'generated',
-                file_path: `images/gen-${generateCount}.png`,
-                created_at: new Date().toISOString(),
-                width: 1024,
-                height: 1024,
-              },
-            ],
-            results: [],
+            images: generatedImages(),
+            results: resultsFor(generatedImages()),
           },
         });
       } else {
@@ -88,16 +90,8 @@ test('user journey: txt2img to img2img', async ({ page }) => {
       contentType: 'application/json',
       body: JSON.stringify({
         node: lastNode,
-        images: [
-          {
-            id: `img-gen-${generateCount}`,
-            origin: 'generated',
-            file_path: `images/gen-${generateCount}.png`,
-            created_at: new Date().toISOString(),
-            width: 1024,
-            height: 1024,
-          },
-        ],
+        images: generatedImages(),
+        results: resultsFor(generatedImages()),
       }),
     });
   });

@@ -469,7 +469,7 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 	targetNode.LastUsedAt = now
 
 	var allResults []model.Result
-	if err := s.DB.Where("node_id = ?", targetNode.ID).Order("created_at desc").Find(&allResults).Error; err != nil {
+	if err := s.DB.Where("node_id = ? AND status = ?", targetNode.ID, model.ResultStatusActive).Order("created_at desc").Find(&allResults).Error; err != nil {
 		return GenerateResponse{}, err
 	}
 

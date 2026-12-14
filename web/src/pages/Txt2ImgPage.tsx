@@ -417,12 +417,11 @@ export function Txt2ImgPage() {
       if (saveError) setSaveError(null);
   };
 
-  const displayItems = results.length > 0 
-    ? results.map(r => {
-        const img = images.find(i => i.id === r.asset_id);
-        return img ? { ...img, resultId: r.id } : null;
-      }).filter((item): item is Image & { resultId: string } => item !== null)
-    : images.map(img => ({ ...img, resultId: undefined }));
+  // images 含已删除结果的图，只显示 results（有效结果）对应的图
+  const displayItems = results.map(r => {
+    const img = images.find(i => i.id === r.asset_id);
+    return img ? { ...img, resultId: r.id } : null;
+  }).filter((item): item is Image & { resultId: string } => item !== null);
 
   return (
     <div className="flex flex-col h-full w-full bg-joy-bg-subtle text-joy-fg overflow-hidden">

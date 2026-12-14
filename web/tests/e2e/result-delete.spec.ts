@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 // 结果删除用原地两步确认；删除失败时原因就近显示（结果卡片、删除节点弹窗）
 const apiBase = 'http://127.0.0.1:18080';
@@ -33,6 +33,17 @@ async function activeResultIds(request: APIRequestContext, nodeId: string): Prom
   expect(response.ok()).toBeTruthy();
   const payload = (await response.json()) as NodePayload;
   return (payload.results ?? []).filter((r) => r.status === 'active').map((r) => r.id);
+}
+
+// 节点接口的 images 仍含已删除结果的图，删掉最后一个结果后页面不能拿它来显示，刷新后也一样
+async function expectNoResultImages(page: Page) {
+  const images = page.getByTestId('result-grid').locator('img');
+  await expect(images).toHaveCount(0);
+  const nodeResponse = page.waitForResponse((resp) => /\/api\/nodes\/[^/]+$/.test(resp.url()));
+  await page.reload();
+  await nodeResponse;
+  await expect(page.getByTestId('prompt')).not.toHaveValue('');
+  await expect(images).toHaveCount(0);
 }
 
 test('图生图结果删除：原地两步确认，取消后结果还在，确认后删除', async ({ page, request }) => {
@@ -76,6 +87,7 @@ test('图生图结果删除：原地两步确认，取消后结果还在，确�
   await deleteResponse;
   await expect(deleteButton).toHaveCount(0);
   expect(await activeResultIds(request, target.node.id)).not.toContain(resultId);
+  await expectNoResultImages(page);
 });
 
 test('文生图结果删除失败：原因显示在结果卡片上', async ({ page, request }) => {
@@ -209,4 +221,5 @@ test('文生图结果删除请求返回前，删除按钮保持禁用', async ({
   release();
   await deleteResponse;
   await expect(deleteButton).toHaveCount(0);
+  await expectNoResultImages(page);
 });

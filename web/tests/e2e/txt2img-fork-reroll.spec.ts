@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
+import { resultsFor } from './helpers/results';
 
 const createNode = (id: string, prompt: string, overrides: Record<string, unknown> = {}) => {
   const now = new Date().toISOString();
@@ -61,6 +62,7 @@ test('reroll stop halts looping and images stay under count', async ({ page }) =
       json: {
         node: createNode(nodeId!, 'cat'),
         images: [createImage(`img-refetch`, nodeId!)],
+        results: resultsFor([createImage(`img-refetch`, nodeId!)]),
       },
     });
   });
@@ -73,6 +75,7 @@ test('reroll stop halts looping and images stay under count', async ({ page }) =
       json: {
         node: createNode(lastNodeId, 'cat'),
         images: [createImage(`img-${generateCount}`, lastNodeId)],
+        results: resultsFor([createImage(`img-${generateCount}`, lastNodeId)]),
       },
     });
   });
@@ -82,13 +85,15 @@ test('reroll stop halts looping and images stay under count', async ({ page }) =
     if (generateCount === 2) {
       await waitForFirst;
     }
+    const images = Array.from({ length: generateCount }, (_, idx) =>
+      createImage(`reroll-${generateCount}-${idx}`, lastNodeId)
+    );
     await route.fulfill({
       status: 200,
       json: {
         node: createNode(lastNodeId, 'cat'),
-        images: Array.from({ length: generateCount }, (_, idx) => 
-          createImage(`reroll-${generateCount}-${idx}`, lastNodeId)
-        ),
+        images,
+        results: resultsFor(images),
       },
     });
   });
@@ -123,6 +128,7 @@ test('result preview modal opens and closes with ESC', async ({ page }) => {
       json: {
         node: createNode(nodeId!, 'sunset'),
         images: [createImage('preview-1', nodeId!)],
+        results: resultsFor([createImage('preview-1', nodeId!)]),
       },
     });
   });
@@ -133,6 +139,7 @@ test('result preview modal opens and closes with ESC', async ({ page }) => {
       json: {
         node: createNode('node-preview', 'sunset'),
         images: [createImage('preview-1', 'node-preview')],
+        results: resultsFor([createImage('preview-1', 'node-preview')]),
       },
     });
   });
@@ -252,6 +259,7 @@ test('historical reroll keeps node_id and remains consistent after refresh', asy
       json: {
         node: createNode(oldNodeId, oldPrompt),
         images: currentImages,
+        results: resultsFor(currentImages),
       },
     });
   });
@@ -263,6 +271,7 @@ test('historical reroll keeps node_id and remains consistent after refresh', asy
       json: {
         node: createNode(oldNodeId, oldPrompt),
         images: rerollImages,
+        results: resultsFor(rerollImages),
       },
     });
   });
@@ -303,6 +312,7 @@ test('historical Generate & Fork updates node_id and remains on new node after r
         json: {
           node: createNode(oldNodeId, oldPrompt),
           images: oldImages,
+          results: resultsFor(oldImages),
         },
       });
     } else if (nodeId === newNodeId) {
@@ -310,6 +320,7 @@ test('historical Generate & Fork updates node_id and remains on new node after r
         json: {
           node: createNode(newNodeId, newPrompt, { parent_id: oldNodeId }),
           images: newImages,
+          results: resultsFor(newImages),
         },
       });
     } else {
@@ -324,6 +335,7 @@ test('historical Generate & Fork updates node_id and remains on new node after r
       json: {
         node: createNode(newNodeId, newPrompt, { parent_id: oldNodeId }),
         images: newImages,
+        results: resultsFor(newImages),
       },
     });
   });

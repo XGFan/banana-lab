@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { setPromptViaSdkModal } from './helpers/promptEditor';
+import { resultsFor } from './helpers/results';
 
 const pngBase64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAOa1s8kAAAAASUVORK5CYII=';
@@ -77,6 +78,7 @@ test('img2img multi ref upload, delete, limit, payload, and preview', async ({ p
       body: JSON.stringify({
         node: createPromptNode(newNodeId, { prompt: capturedBody?.prompt || 'transform' }),
         images: [createGeneratedImage('gen-1')],
+        results: resultsFor([createGeneratedImage('gen-1')]),
       }),
     });
   });
@@ -86,6 +88,7 @@ test('img2img multi ref upload, delete, limit, payload, and preview', async ({ p
       json: {
         node: createPromptNode(newNodeId, { prompt: 'transform' }),
         images: [createGeneratedImage('gen-1')],
+        results: resultsFor([createGeneratedImage('gen-1')]),
       },
     });
   });
