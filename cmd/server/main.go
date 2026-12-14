@@ -84,7 +84,9 @@ func main() {
 	uiFS, _ := webui.FS()
 
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), gin.ErrorLogger())
+	// gin.Logger already logs c.Error(...). gin.ErrorLogger would also append those errors
+	// to the response body, after the handler's own JSON, which clients then fail to parse.
+	router.Use(gin.Logger(), gin.Recovery())
 	router.Static("/assets/images", filepath.Join(storageRoot, "images"))
 	router.Static("/assets/uploads", filepath.Join(storageRoot, "uploads"))
 
