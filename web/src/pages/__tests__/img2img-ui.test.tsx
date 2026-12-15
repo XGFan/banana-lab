@@ -8,6 +8,12 @@ import type { PromptEditorSDKProps } from '@xgfan/prompt-editor';
 // API fixtures only carry the fields the page reads; they are not complete responses.
 type NodeResponse = Awaited<ReturnType<typeof api.getNode>>;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
 function LocationProbe() {
   const { search } = useLocation();
   return <div data-testid="location-search">{search}</div>;
@@ -153,6 +159,63 @@ describe('Img2ImgPage UI', () => {
     });
   });
   
+  // 生成请求或随后的节点加载未返回时去掉的参考图，回填后不能再出现；不改动时照常换成节点保存的参考图
+  it.each([
+    ['while generate is pending', 'generate'],
+    ['while the node reloads', 'reload'],
+    ['nowhere', null],
+  ] as const)('generation backfill keeps reference images removed %s', async (_when, removeDuring) => {
+    const refA: Image = { id: 'img-a', file_path: '/a.png', created_at: '', origin: 'uploaded' };
+    const refB: Image = { id: 'img-b', file_path: '/b.png', created_at: '', origin: 'uploaded' };
+    vi.mocked(api.upload).mockResolvedValueOnce({ image: refA }).mockResolvedValueOnce({ image: refB });
+    const generated = deferred<GenerateResponse>();
+    const reloaded = deferred<NodeResponse>();
+    vi.mocked(api.generate).mockReturnValueOnce(generated.promise).mockReturnValue(new Promise(() => {}));
+    vi.mocked(api.reroll).mockReturnValue(new Promise(() => {}));
+    vi.mocked(api.getNode).mockReturnValueOnce(reloaded.promise);
+
+    render(
+      <MemoryRouter>
+        <Img2ImgPage />
+      </MemoryRouter>
+    );
+
+    const fileInput = screen.getByTestId('file-input');
+    for (const [index, name] of ['a.png', 'b.png'].entries()) {
+      fireEvent.change(fileInput, { target: { files: [new File([''], name, { type: 'image/png' })] } });
+      await waitFor(() => expect(screen.getAllByTestId('reference-image')).toHaveLength(index + 1));
+    }
+    const removeA = () => fireEvent.click(screen.getAllByTestId('delete-ref-image')[0]);
+
+    fireEvent.click(screen.getByTestId('generate'));
+    expect(api.generate).toHaveBeenCalledWith(expect.objectContaining({ reference_image_ids: ['img-a', 'img-b'] }));
+    if (removeDuring === 'generate') removeA();
+    generated.resolve({ node: { id: 'node-1', prompt: '' }, images: [], results: [] } as unknown as GenerateResponse);
+
+    await waitFor(() => expect(api.getNode).toHaveBeenCalledWith('node-1'));
+    if (removeDuring === 'reload') removeA();
+    reloaded.resolve({
+      node: { id: 'node-1', prompt: '' },
+      images: [{ id: 'out-1', file_path: '/out.png', created_at: '', origin: 'generated' }],
+      results: [{ id: 'r-1', asset_id: 'out-1', status: 'active' }],
+      reference_images: [{ ...refA, id: 'copy-a' }, { ...refB, id: 'copy-b' }],
+    } as unknown as NodeResponse);
+    await waitFor(() => expect(screen.getByAltText('Generated')).toBeInTheDocument());
+
+    expect(screen.getAllByTestId('reference-image')).toHaveLength(removeDuring ? 1 : 2);
+    fireEvent.click(screen.getByTestId('generate'));
+    if (removeDuring) {
+      expect(api.generate).toHaveBeenLastCalledWith(expect.objectContaining({
+        parent_node_id: 'node-1',
+        reference_image_ids: ['img-b'],
+      }));
+      expect(api.reroll).not.toHaveBeenCalled();
+    } else {
+      expect(api.reroll).toHaveBeenCalledWith('node-1', expect.any(Object));
+      expect(api.generate).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('updates prompt via SDK and switches to generate mode (dirty state)', async () => {
      vi.mocked(api.getNode).mockResolvedValue({
       node: { id: 'node-1', prompt: 'initial' },

@@ -71,6 +71,10 @@ export function Img2ImgPage() {
   const librarySnippetsRef = useRef<PromptSnippet[]>([]);
   const librarySyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 用户每增删一次参考图加 1，用来判断提交生成之后参考图是否又被改过
+  const referenceEditsRef = useRef(0);
+  // 生成后写入 node_id 触发的回填（区别于显式打开节点），记下提交时的编辑计数
+  const backfillRef = useRef<{ nodeId: string; referenceEdits: number } | null>(null);
 
   const clearSelectedNode = useCallback(() => {
     setCurrentNodeId(null);
@@ -195,6 +199,8 @@ export function Img2ImgPage() {
   useEffect(() => {
     const action = searchParams.get('action');
     const nid = searchParams.get('node_id');
+    const backfill = backfillRef.current?.nodeId === nid ? backfillRef.current : null;
+    backfillRef.current = null;
 
     if (action) return;
 
@@ -206,7 +212,10 @@ export function Img2ImgPage() {
         setBaselinePrompt(node.prompt);
         setGeneratedImages(images);
         setResults(results || []);
-        setSourceImages(referenceImages);
+        // 提交后改过的参考图是下一次生成的草稿，回填只更新基线，不把它覆盖回去
+        if (!backfill || referenceEditsRef.current === backfill.referenceEdits) {
+          setSourceImages(referenceImages);
+        }
         setBaselineReferenceIds(referenceImages.map(img => img.id));
       }).catch((err: unknown) => {
         const apiError = err as ApiError;
@@ -271,6 +280,7 @@ export function Img2ImgPage() {
 
     try {
       const { image } = await api.upload(file);
+      referenceEditsRef.current += 1;
       setSourceImages(prev => [...prev, image]);
       setError(null);
     } catch (err) {
@@ -282,6 +292,7 @@ export function Img2ImgPage() {
   };
 
   const handleRemoveImage = (id: string) => {
+      referenceEditsRef.current += 1;
       setSourceImages(prev => prev.filter(img => img.id !== id));
   };
 
@@ -293,6 +304,7 @@ export function Img2ImgPage() {
 
     setIsGenerating(true);
     setError(null);
+    const submittedReferenceEdits = referenceEditsRef.current;
 
     try {
       const res = (!isDirty && currentNodeId)
@@ -314,6 +326,7 @@ export function Img2ImgPage() {
       setBaselineReferenceIds(referenceIds);
       setGeneratedImages(res.images);
       setResults(res.results || []);
+      backfillRef.current = { nodeId: res.node.id, referenceEdits: submittedReferenceEdits };
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set('node_id', res.node.id);
@@ -330,6 +343,7 @@ export function Img2ImgPage() {
         setBaselinePrompt(savedNode.prompt);
         setBaselineReferenceIds(referenceIds);
         if (savedNode.fragments) setFragments(savedNode.fragments as unknown as PromptCollectionState);
+        backfillRef.current = { nodeId: savedNode.id, referenceEdits: submittedReferenceEdits };
         setSearchParams((prev) => {
           const next = new URLSearchParams(prev);
           next.set('node_id', savedNode.id);
@@ -625,6 +639,7 @@ export function Img2ImgPage() {
           const selected = libraryImages.find(img => img.id === librarySelectedId);
           if (selected) {
             if (sourceImages.length < 5) {
+                referenceEditsRef.current += 1;
                 setSourceImages(prev => [...prev, selected]);
                 setError(null);
             } else {

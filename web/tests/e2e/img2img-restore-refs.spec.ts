@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { setPromptViaSdkModal } from './helpers/promptEditor';
 
 // 图生图节点的参考图存在后端：重新打开节点时恢复，重跑与换模型生成都沿用
 const apiBase = 'http://127.0.0.1:18080';
@@ -61,6 +62,62 @@ test('重新打开图生图节点：参考图恢复；没改动时重跑，去�
   await expect(page).not.toHaveURL(new RegExp(saved.node.id));
   await expect(references).toHaveCount(1);
 });
+
+// 生成请求或生成后的节点加载还没返回时去掉一张参考图：回填后它不再出现，下一次生成也不带它
+for (const phase of ['generate', 'reload'] as const) {
+  test(`等待${phase === 'generate' ? '生成请求' : '节点加载'}时去掉的参考图，回填后不恢复`, async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/generate', async (route) => {
+      const response = await route.fetch();
+      if (phase === 'generate') await held;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    // 给节点响应的提示词加标记：页面显示出标记，说明回填已经渲染
+    await page.route('**/api/nodes/*', async (route) => {
+      const response = await route.fetch();
+      if (phase === 'reload') await held;
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, node: { ...json.node, prompt: `${json.node.prompt} [reloaded]` } } });
+    }, { times: 1 });
+
+    await page.goto('/img2img');
+    const buffer = Buffer.from(await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+      canvas.getContext('2d')!.fillRect(0, 0, 64, 64);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    const references = page.getByTestId('reference-image');
+    for (const [index, name] of ['a.png', 'b.png'].entries()) {
+      await page.getByTestId('file-input').setInputFiles({ name, mimeType: 'image/png', buffer });
+      await expect(references).toHaveCount(index + 1);
+    }
+    await setPromptViaSdkModal(page, `backfill-${phase}-${Date.now()}`);
+
+    const firstRequest = page.waitForRequest('**/api/generate');
+    const firstResponse = page.waitForResponse('**/api/generate');
+    const nodeRequest = page.waitForRequest('**/api/nodes/*');
+    await page.getByTestId('generate').click();
+    const submittedIds: string[] = (await firstRequest).postDataJSON().reference_image_ids;
+    expect(submittedIds).toHaveLength(2);
+    if (phase === 'reload') await nodeRequest;
+
+    await references.first().hover();
+    await page.getByTestId('delete-ref-image').first().click();
+    await expect(references).toHaveCount(1);
+    release();
+    const nodeId = ((await (await firstResponse).json()) as NodePayload).node.id;
+    await expect(page.getByTestId('prompt')).toHaveValue(/\[reloaded\]$/);
+    await expect(references).toHaveCount(1);
+
+    const secondRequest = page.waitForRequest('**/api/generate');
+    await page.getByTestId('generate').click();
+    expect((await secondRequest).postDataJSON()).toMatchObject({
+      parent_node_id: nodeId,
+      reference_image_ids: [submittedIds[1]],
+    });
+  });
+}
 
 test('切换节点：参考图换成新节点的，不留上一个节点的', async ({ page }) => {
   const two = await nodeWithTwoReferences(page);
