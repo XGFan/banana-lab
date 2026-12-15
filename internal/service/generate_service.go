@@ -48,9 +48,10 @@ type GenerateRequest struct {
 }
 
 type GenerateResponse struct {
-	Node    model.Node
-	Images  []model.Image
-	Results []model.Result
+	Node          model.Node
+	Images        []model.Image
+	Results       []model.Result
+	CreatedImages []model.Image
 }
 
 type referenceSource struct {
@@ -62,20 +63,45 @@ type referenceSource struct {
 	sourceDomain  *string
 }
 
-func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+// GenerationSlot reserves capacity before an asynchronous request is accepted.
+// Release the slot once the generation has finished.
+type GenerationSlot struct {
+	svc     *GenerateService
+	Release func()
+}
+
+func (s *GenerateService) Reserve() (*GenerationSlot, error) {
 	if s == nil {
-		return GenerateResponse{}, errors.New("generate service is nil")
+		return nil, errors.New("generate service is nil")
 	}
 	if s.DB == nil {
-		return GenerateResponse{}, errors.New("db is nil")
+		return nil, errors.New("db is nil")
 	}
 	if s.Proxy == nil {
-		return GenerateResponse{}, errors.New("proxy is nil")
+		return nil, errors.New("proxy is nil")
 	}
 	if s.Limiter == nil {
-		return GenerateResponse{}, errors.New("limiter is nil")
+		return nil, errors.New("limiter is nil")
 	}
 
+	release, ok := s.Limiter.TryAcquire()
+	if !ok {
+		return nil, ErrBusy
+	}
+	return &GenerationSlot{s, release}, nil
+}
+
+func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+	slot, err := s.Reserve()
+	if err != nil {
+		return GenerateResponse{}, err
+	}
+	defer slot.Release()
+	return slot.Generate(ctx, req)
+}
+
+func (slot *GenerationSlot) Generate(ctx context.Context, req GenerateRequest) (GenerateResponse, error) {
+	s := slot.svc
 	mode := strings.TrimSpace(req.Mode)
 	if mode != model.PromptModeTxt2Img && mode != model.PromptModeImg2Img {
 		return GenerateResponse{}, ErrInvalidGenerateMode
@@ -88,12 +114,6 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 	if reqModel == "" {
 		return GenerateResponse{}, errors.New("model is empty")
 	}
-
-	release, ok := s.Limiter.TryAcquire()
-	if !ok {
-		return GenerateResponse{}, ErrBusy
-	}
-	defer release()
 
 	var parentID *string
 	if req.ParentNodeID != nil {
@@ -186,6 +206,7 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 		return GenerateResponse{Node: targetNode}, fmt.Errorf("marshal params: %w", err)
 	}
 
+	var created []model.Image
 	relDir := filepath.Join("images", mode, targetNode.ID)
 
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
@@ -246,6 +267,7 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 				FilePath: relPath,
 				FileSize: &fileSize,
 			}
+			created = append(created, image)
 			if err := tx.Create(&image).Error; err != nil {
 				return err
 			}
@@ -266,9 +288,10 @@ func (s *GenerateService) HandleGenerate(ctx context.Context, req GenerateReques
 	}
 
 	return GenerateResponse{
-		Node:    targetNode,
-		Images:  allImages,
-		Results: allResults,
+		Node:          targetNode,
+		Images:        allImages,
+		Results:       allResults,
+		CreatedImages: created,
 	}, nil
 }
 
@@ -280,29 +303,20 @@ type RerollRequest struct {
 }
 
 func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req RerollRequest) (GenerateResponse, error) {
-	if s == nil {
-		return GenerateResponse{}, errors.New("generate service is nil")
+	slot, err := s.Reserve()
+	if err != nil {
+		return GenerateResponse{}, err
 	}
-	if s.DB == nil {
-		return GenerateResponse{}, errors.New("db is nil")
-	}
-	if s.Proxy == nil {
-		return GenerateResponse{}, errors.New("proxy is nil")
-	}
-	if s.Limiter == nil {
-		return GenerateResponse{}, errors.New("limiter is nil")
-	}
+	defer slot.Release()
+	return slot.Reroll(ctx, nodeID, req)
+}
 
+func (slot *GenerationSlot) Reroll(ctx context.Context, nodeID string, req RerollRequest) (GenerateResponse, error) {
+	s := slot.svc
 	trimmedNodeID := strings.TrimSpace(nodeID)
 	if trimmedNodeID == "" {
 		return GenerateResponse{}, ErrNodeNotFound
 	}
-
-	release, ok := s.Limiter.TryAcquire()
-	if !ok {
-		return GenerateResponse{}, ErrBusy
-	}
-	defer release()
 
 	var targetNode model.Node
 	if err := s.DB.Where("id = ? AND deleted_at IS NULL", trimmedNodeID).First(&targetNode).Error; err != nil {
@@ -400,6 +414,7 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 		return GenerateResponse{}, fmt.Errorf("marshal params: %w", err)
 	}
 
+	var created []model.Image
 	relDir := filepath.Join("images", mode, targetNode.ID)
 	now := time.Now().UTC()
 
@@ -470,6 +485,7 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 				FilePath: relPath,
 				FileSize: &fileSize,
 			}
+			created = append(created, image)
 			if err := tx.Create(&image).Error; err != nil {
 				return err
 			}
@@ -490,7 +506,7 @@ func (s *GenerateService) HandleReroll(ctx context.Context, nodeID string, req R
 		return GenerateResponse{}, err
 	}
 
-	return GenerateResponse{Node: targetNode, Images: allImages, Results: allResults}, nil
+	return GenerateResponse{Node: targetNode, Images: allImages, Results: allResults, CreatedImages: created}, nil
 }
 
 // latestResultForNode returns the most recent active Result on the given node.

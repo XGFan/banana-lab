@@ -24,7 +24,7 @@
 
 ## 环境要求
 
-- Go `1.25+`
+- Go `1.26.10+`
 - Node.js `20+`（推荐 LTS）
 - npm `10+`
 
@@ -145,7 +145,10 @@ npm run test:e2e
 |---|---|---|---|
 | `PROXY_BASE_URL` | 是 | 无 | 上游推理服务地址 |
 | `PROXY_AUTH_HEADER_VALUE` | 是 | 无 | 上游鉴权值 |
-| `SERVER_PORT` | 否 | `8080` | 服务监听端口 |
+| `SERVER_PORT` | 否 | `8080` | 网页与静态资源端口 |
+| `API_PORT` | 否 | `8081` | 独立程序端口，仅环境变量 |
+| `CLIENT_API_KEYS` | 否 | 空 | 仅环境变量，格式为 `名字:key,名字:key`，留空时所有 `/v1` 请求返回 404 |
+| `PUBLIC_URL` | 否 | `http://localhost:<SERVER_PORT>` | 仅环境变量，对外统一入口，用于 OpenAPI 和图片绝对地址 |
 | `STORAGE_ROOT` | 否 | `./storage` | 存储目录 |
 | `DB_PATH` | 否 | `<storage_root>/banana-lab.db` | SQLite 文件路径 |
 | `PROXY_AUTH_HEADER_NAME` | 否 | `Authorization` | 上游鉴权 Header 名 |
@@ -177,6 +180,12 @@ npm run test:e2e
 示例见 `config.yaml`。
 
 ---
+
+## 程序接口
+
+程序端口的 `GET /openapi.json` 可匿名读取。本地未配置统一入口时，请直接向 `API_PORT` 发送程序请求，图片由 `SERVER_PORT` 提供。生产环境将 `PUBLIC_URL` 设置为同时提供程序接口和图片下载的公开地址。
+
+带上 `Authorization: Bearer <key>`，先用 `GET /v1/models` 查看参数格式。可通过 `POST /v1/uploads` 的 multipart 字段 `file` 上传参考图。提交 `POST /v1/generations` 或 `POST /v1/prompts/{id}/rerolls` 会消耗付费资源。重试同一提交时复用 `Idempotency-Key`，收到 202 后按 `Retry-After` 等待，用同一调用方身份访问 `poll_url`。任务记录至少保留 24 小时，重启时未完成的任务标记为失败，不自动重试。
 
 ## API 概览
 

@@ -3,6 +3,8 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -37,22 +39,34 @@ func (h *UploadHandler) Handle(c *gin.Context) {
 	}
 	defer fileReader.Close()
 
-	jpegBytes, width, height, err := service.CompressToJPEGUnderSize(fileReader, 2*1024*1024)
-	if err != nil {
+	image, err := h.saveImage(fileReader)
+	if errors.Is(err, errInvalidImage) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid"})
 		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"image": image})
+}
+
+var errInvalidImage = errors.New("invalid image")
+
+func (h *UploadHandler) saveImage(fileReader io.Reader) (model.Image, error) {
+	jpegBytes, width, height, err := service.CompressToJPEGUnderSize(fileReader, 2*1024*1024)
+	if err != nil {
+		return model.Image{}, errInvalidImage
 	}
 
 	id, err := newImageID()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
+		return model.Image{}, err
 	}
 
 	relPath, size, err := h.Storage.SaveBytes("uploads", id+".jpg", jpegBytes)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
+		return model.Image{}, err
 	}
 
 	widthVal := width
@@ -69,11 +83,10 @@ func (h *UploadHandler) Handle(c *gin.Context) {
 	}
 
 	if err := h.DB.Create(&image).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-		return
+		return model.Image{}, err
 	}
 
-	c.JSON(http.StatusOK, gin.H{"image": image})
+	return image, nil
 }
 
 func newImageID() (string, error) {

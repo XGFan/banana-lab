@@ -7,7 +7,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.25-alpine AS server
+FROM golang:1.26.10-alpine AS server
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -21,5 +21,5 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 COPY --from=server /out/banana-lab /app/banana-lab
 ENV STORAGE_ROOT=/data
-EXPOSE 8080
+EXPOSE 8080 8081
 ENTRYPOINT ["/app/banana-lab"]

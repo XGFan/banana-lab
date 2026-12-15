@@ -1,15 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
+	"github.com/XGFan/joy-api/apikit"
 	"github.com/gin-gonic/gin"
 
 	webui "banana-lab"
@@ -27,6 +34,28 @@ func main() {
 		log.Fatalf("加载配置失败: %v", err)
 	}
 
+	keys, err := apikit.ParseClientKeys(os.Getenv("CLIENT_API_KEYS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	port := 8081
+	if raw := strings.TrimSpace(os.Getenv("API_PORT")); raw != "" {
+		port, err = strconv.Atoi(raw)
+		if err != nil || port < 1 || port > 65535 {
+			log.Fatal("Invalid API_PORT")
+		}
+	}
+	if port == cfg.ServerPort {
+		log.Fatal("API_PORT must differ from SERVER_PORT")
+	}
+	publicURL := strings.TrimSpace(os.Getenv("PUBLIC_URL"))
+	if publicURL == "" {
+		publicURL = fmt.Sprintf("http://localhost:%d", cfg.ServerPort)
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
+		log.Fatal("Invalid PUBLIC_URL")
+	}
 	storageRoot := strings.TrimSpace(cfg.StorageRoot)
 	if storageRoot == "" {
 		storageRoot = "./storage"
@@ -144,8 +173,36 @@ func main() {
 		c.Data(http.StatusOK, contentType, data)
 	})
 
-	addr := fmt.Sprintf(":%d", cfg.ServerPort)
-	if err := router.Run(addr); err != nil {
-		log.Fatalf("启动服务失败: %v", err)
+	program, err := api.NewProgram(genSvc, registry, publicURL, keys)
+	if err != nil {
+		log.Fatal(err)
+	}
+	webServer := &http.Server{Addr: fmt.Sprintf(":%d", cfg.ServerPort), Handler: router}
+	apiServer := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: program, ReadHeaderTimeout: 10 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	failures := make(chan error, 2)
+	for _, server := range []*http.Server{webServer, apiServer} {
+		go func() { failures <- server.ListenAndServe() }()
+	}
+	select {
+	case err := <-failures:
+		log.Fatal(err)
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), cfg.GenerateTimeout+10*time.Second)
+	defer cancel()
+	for _, server := range []*http.Server{apiServer, webServer} {
+		if err := server.Shutdown(shutdown); err != nil {
+			log.Printf("Shutdown: %v", err)
+			return
+		}
+	}
+	done := make(chan struct{})
+	go func() { program.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-shutdown.Done():
+		log.Print("Timed out waiting for image generation")
 	}
 }

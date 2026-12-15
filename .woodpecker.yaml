@@ -7,7 +7,7 @@ when:
 
 steps:
   - name: test-go
-    image: golang:1.25-alpine
+    image: golang:1.26.10-alpine
     environment:
       CGO_ENABLED: "0"
     commands:
