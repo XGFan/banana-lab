@@ -41,7 +41,7 @@ export function ArchivePage() {
   const isEmpty = data && data.txt2img.length === 0 && data.img2img.length === 0;
 
   return (
-    <div className="px-6 py-6 max-w-7xl mx-auto" data-testid="archive-page">
+    <div className="py-6 mx-auto max-w-(--joy-page-max) px-(--joy-page-gutter)" data-testid="archive-page">
       <h1 className="text-(length:--joy-title-lg) leading-(--joy-title-lg-leading) font-semibold mb-6 text-joy-fg">全局归档库</h1>
 
       <div className="flex flex-wrap items-end gap-3 mb-8 bg-joy-bg-subtle p-4 rounded-lg border border-joy-border">

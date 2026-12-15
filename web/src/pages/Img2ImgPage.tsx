@@ -661,8 +661,8 @@ export function Img2ImgPage() {
         <span className="text-joy-fg font-medium">Image to Image</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="max-w-6xl mx-auto flex flex-col gap-8">
+      <div className="flex-1 overflow-y-auto py-6">
+        <div className="mx-auto max-w-(--joy-page-max) px-(--joy-page-gutter) flex flex-col gap-8">
           
           {error && (
             <div className="bg-joy-err-soft border border-joy-err text-joy-err-text px-3 py-2 rounded-md">

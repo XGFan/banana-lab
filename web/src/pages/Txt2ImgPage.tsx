@@ -562,8 +562,8 @@ export function Txt2ImgPage() {
 
       <div className="flex-1 flex flex-col min-h-0">
           
-        <div className="shrink-0 p-6 bg-joy-bg border-b border-joy-border z-10 h-[340px]">
-             <div className="max-w-6xl mx-auto h-full grid grid-cols-2 gap-8">
+        <div className="shrink-0 py-6 bg-joy-bg border-b border-joy-border z-10 h-[340px]">
+             <div className="mx-auto max-w-(--joy-page-max) px-(--joy-page-gutter) h-full grid grid-cols-2 gap-8">
                  <div className="flex flex-col gap-2 min-h-0">
                     <div className="flex justify-between items-center">
                         <div className="flex items-center gap-2">
@@ -722,8 +722,8 @@ export function Txt2ImgPage() {
              </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 bg-joy-bg-subtle">
-            <div className="max-w-6xl mx-auto flex flex-col gap-2">
+        <div className="flex-1 overflow-y-auto py-6 bg-joy-bg-subtle">
+            <div className="mx-auto max-w-(--joy-page-max) px-(--joy-page-gutter) flex flex-col gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-joy-muted mb-2">Results</h2>
                 <div 
                 data-testid="result-grid"
