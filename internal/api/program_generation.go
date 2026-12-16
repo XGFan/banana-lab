@@ -154,6 +154,8 @@ func (p *Program) createReroll(ctx context.Context, in *rerollInput) (*apikit.Ac
 	})
 }
 
+var errBusy = huma.ErrorWithHeaders(apikit.Err(429, "rate_limited", "Generation capacity is busy"), http.Header{"Retry-After": {"2"}})
+
 func (p *Program) submit(ctx context.Context, key, path string, body any, prepare func() (generateFunc, error)) (*apikit.Accepted, error) {
 	caller := apikit.CallerFrom(ctx)
 	raw, err := json.Marshal([]any{path, body})
@@ -174,6 +176,10 @@ func (p *Program) submit(ctx context.Context, key, path string, body any, prepar
 			return 0, nil, err
 		}
 		slot, err = p.svc.Reserve()
+		if errors.Is(err, service.ErrBusy) {
+			// A rejection, not a failure: the key stays free for a retry.
+			return 0, nil, errBusy
+		}
 		if err != nil {
 			return 0, nil, err
 		}
@@ -194,8 +200,8 @@ func (p *Program) submit(ctx context.Context, key, path string, body any, prepar
 				log.Printf("remove unaccepted generation %s: %v", job.ID, cleanupErr)
 			}
 		}
-		if errors.Is(err, service.ErrBusy) {
-			return nil, huma.ErrorWithHeaders(apikit.Err(429, "rate_limited", "Generation capacity is busy"), http.Header{"Retry-After": {"2"}})
+		if errors.Is(err, errBusy) {
+			return nil, err
 		}
 		return nil, programError(err)
 	}

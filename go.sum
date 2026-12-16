@@ -1,7 +1,7 @@
 filippo.io/edwards25519 v1.1.0 h1:FNf4tywRC1HmFuKW5xopWpigGjJKiJSV0Cqo0cJWDaA=
 filippo.io/edwards25519 v1.1.0/go.mod h1:BxyFTGdWcka3PhytdK4V28tE5sGfRvvvRV7EaN4VDT4=
-github.com/XGFan/joy-api v0.0.0-20261215172503-3917d48c6184 h1:P4rrUa+NpmHFk9uWIoSAPl+5vBqqUkss4aFNzMXC3Z4=
-github.com/XGFan/joy-api v0.0.0-20261215172503-3917d48c6184/go.mod h1:H2+/8pGSZQ91sDHo1I2wyHS2QINTpXaJHlMUUlfFL1Q=
+github.com/XGFan/joy-api v0.0.0-20261216041643-7f9e542dccd7 h1:0qgl9f1UekdLTvcbpJHBGrdLzaVDFvbwUWk+ZyW6srs=
+github.com/XGFan/joy-api v0.0.0-20261216041643-7f9e542dccd7/go.mod h1:H2+/8pGSZQ91sDHo1I2wyHS2QINTpXaJHlMUUlfFL1Q=
 github.com/bytedance/gopkg v0.1.4 h1:oZnQwnX82KAIWb7033bEwtxvTqXcYMxDBaQxo5JJHWM=
 github.com/bytedance/gopkg v0.1.4/go.mod h1:v1zWfPm21Fb+OsyXN2VAHdL6TBb2L88anLQgdyje6R4=
 github.com/bytedance/sonic v1.15.5 h1:gKWTBfYCIQpQHZ7LpwGf9Gj3N88ZN0G/GaB3EQhiGXE=
