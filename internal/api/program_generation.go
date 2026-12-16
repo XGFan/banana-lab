@@ -37,7 +37,7 @@ type createInput struct {
 		Model             string         `json:"model" minLength:"1"`
 		Params            map[string]any `json:"params,omitempty" doc:"Parameters matching the selected model schema."`
 		ParentNodeID      *string        `json:"parent_node_id,omitempty"`
-		ReferenceImageIDs []string       `json:"reference_image_ids,omitempty" maxItems:"5" doc:"Image IDs from uploads or the library. The first image is sent to the model."`
+		ReferenceImageIDs []string       `json:"reference_image_ids,omitempty" maxItems:"5" doc:"Image IDs from uploads or the library, required for img2img. The first image is sent to the model."`
 	}
 }
 
@@ -88,6 +88,9 @@ func (p *Program) createGeneration(ctx context.Context, in *createInput) (*apiki
 		}
 		if req.Prompt == "" {
 			return nil, invalid("Prompt is required")
+		}
+		if req.Mode == model.PromptModeImg2Img && len(req.ReferenceImageIDs) == 0 {
+			return nil, invalid("Reference image is required for img2img")
 		}
 		if req.Params == nil {
 			req.Params = map[string]any{}

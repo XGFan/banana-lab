@@ -167,6 +167,8 @@ func TestProgram(t *testing.T) {
 	post("/v1/prompts/missing/rerolls", "{}", "", 404)
 	post("/v1/generations", `{"prompt":"x","mode":"txt2img","model":"bad"}`, "", 422)
 	post("/v1/generations", `{"prompt":"x","mode":"txt2img","model":"gpt-image-2","params":{"bad":true}}`, "", 422)
+	post("/v1/generations", `{"prompt":"x","mode":"img2img","model":"gpt-image-2"}`, "", 422)
+	post("/v1/generations", `{"prompt":"x","mode":"img2img","model":"gpt-image-2","reference_image_ids":[]}`, "", 422)
 	models := decodeProgram[apikit.Page[modelInfo]](t, get("/v1/models", 200))
 	if len(models.Items) != 1 || models.Items[0].ParamsSchema["properties"] == nil || models.HasMore {
 		t.Fatal("missing model schema")
