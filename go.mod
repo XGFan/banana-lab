@@ -3,7 +3,7 @@ module banana-lab
 go 1.26.10
 
 require (
-	github.com/XGFan/joy-api v0.0.0-20261216041643-7f9e542dccd7
+	github.com/XGFan/joy-api v0.0.0-20261216132802-199aec0059dc
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/glebarez/sqlite v1.11.0

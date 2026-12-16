@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -77,7 +78,7 @@ func (p *Program) validateParams(id string, params map[string]any) error {
 
 func (p *Program) createGeneration(ctx context.Context, in *createInput) (*apikit.Accepted, error) {
 	b := in.Body
-	return p.submit(ctx, in.Key, "/v1/generations", b, func() (generateFunc, error) {
+	return p.submit(ctx, in.Key, "/v1/generations", b, func(db *gorm.DB) (generateFunc, error) {
 		req := service.GenerateRequest{
 			Mode:              b.Mode,
 			Prompt:            strings.TrimSpace(b.Prompt),
@@ -98,7 +99,6 @@ func (p *Program) createGeneration(ctx context.Context, in *createInput) (*apiki
 		if err := p.validateParams(req.Model, req.Params); err != nil {
 			return nil, err
 		}
-		db := p.svc.DB.WithContext(ctx)
 		if req.ParentNodeID != nil {
 			var parent model.Node
 			if err := db.First(&parent, "id=? AND deleted_at IS NULL AND archived_at IS NULL", *req.ParentNodeID).Error; err != nil {
@@ -124,8 +124,7 @@ func (p *Program) createGeneration(ctx context.Context, in *createInput) (*apiki
 }
 
 func (p *Program) createReroll(ctx context.Context, in *rerollInput) (*apikit.Accepted, error) {
-	return p.submit(ctx, in.Key, "/v1/prompts/"+in.ID+"/rerolls", in.Body, func() (generateFunc, error) {
-		db := p.svc.DB.WithContext(ctx)
+	return p.submit(ctx, in.Key, "/v1/prompts/"+in.ID+"/rerolls", in.Body, func(db *gorm.DB) (generateFunc, error) {
 		id, ok, err := latestResultModelForNode(db.Where("archived_at IS NULL").Session(&gorm.Session{}), in.ID)
 		if err != nil {
 			return nil, programError(err)
@@ -159,7 +158,9 @@ func (p *Program) createReroll(ctx context.Context, in *rerollInput) (*apikit.Ac
 
 var errBusy = huma.ErrorWithHeaders(apikit.Err(429, "rate_limited", "Generation capacity is busy"), http.Header{"Retry-After": {"2"}})
 
-func (p *Program) submit(ctx context.Context, key, path string, body any, prepare func() (generateFunc, error)) (*apikit.Accepted, error) {
+// submit records the job and its idempotency response in one transaction;
+// prepare must query through the db it is given (the pool has one connection).
+func (p *Program) submit(ctx context.Context, key, path string, body any, prepare func(db *gorm.DB) (generateFunc, error)) (*apikit.Accepted, error) {
 	caller := apikit.CallerFrom(ctx)
 	raw, err := json.Marshal([]any{path, body})
 	if err != nil {
@@ -168,9 +169,10 @@ func (p *Program) submit(ctx context.Context, key, path string, body any, prepar
 	var slot *service.GenerationSlot
 	var run generateFunc
 	var job generation
-	var inserted bool
-	_, value, err := apikit.Do(ctx, p.idempotency, caller, key, raw, func() (int, any, error) {
-		run, err = prepare()
+	_, value, err := apikit.DoTx(ctx, p.idempotency, caller, key, raw, func(tx *sql.Tx) (int, any, error) {
+		db := p.svc.DB.WithContext(ctx)
+		db.Statement.ConnPool = tx
+		run, err = prepare(db)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -187,22 +189,17 @@ func (p *Program) submit(ctx context.Context, key, path string, body any, prepar
 			return 0, nil, err
 		}
 		job = generation{ID: "gen_" + id, Caller: caller, Status: apikit.JobRunning, CreatedAt: time.Now().UTC()}
-		if err := p.svc.DB.WithContext(ctx).Create(&job).Error; err != nil {
+		if err := db.Create(&job).Error; err != nil {
 			return 0, nil, err
 		}
-		inserted = true
 		return 202, apikit.NewAccepted(job.ID, job.Status, "/v1/generations/"+job.ID, 2), nil
 	})
+	accepted, committed := value.(*apikit.Accepted)
+	if (err != nil || !committed) && slot != nil {
+		// This call committed no job, so no worker will use the slot.
+		slot.Release()
+	}
 	if err != nil {
-		if slot != nil {
-			slot.Release()
-		}
-		if inserted {
-			// No worker was launched if the idempotency response could not be persisted.
-			if cleanupErr := p.svc.DB.Delete(&job).Error; cleanupErr != nil {
-				log.Printf("remove unaccepted generation %s: %v", job.ID, cleanupErr)
-			}
-		}
 		if errors.Is(err, errBusy) {
 			return nil, err
 		}
@@ -215,12 +212,12 @@ func (p *Program) submit(ctx context.Context, key, path string, body any, prepar
 		}
 		return &out, nil
 	}
-	// Only start paid work once the idempotency response has been committed.
+	// Only start paid work once the job and its idempotency response are committed.
 	p.workers.Go(func() {
 		defer slot.Release()
 		p.execute(job, slot, run)
 	})
-	return value.(*apikit.Accepted), nil
+	return accepted, nil
 }
 
 func (p *Program) execute(job generation, slot *service.GenerationSlot, run generateFunc) {
